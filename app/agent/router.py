@@ -260,3 +260,28 @@ async def update_app_permissions(req: UpdatePermissionsRequest):
     return {"success": True, "permissions": updated}
 
 
+@router.get("/mcp/status")
+async def get_mcp_status():
+    """Return connected MCP servers and dynamically discovered namespaced tools."""
+    from app.mcp_servers.client_manager import mcp_manager
+    return mcp_manager.get_status()
+
+
+@router.post("/whatsapp/contacts/import-vcf")
+async def import_whatsapp_contacts_vcf(file: UploadFile = File(...)):
+    """Bulk import contacts from an uploaded vCard (.vcf) file into WhatsApp SQLite storage."""
+    from app.mcp_servers.whatsapp.contacts import import_contacts_vcf
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded .vcf file is empty.")
+
+    try:
+        vcf_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        vcf_text = raw_bytes.decode("latin-1")
+
+    summary = import_contacts_vcf(vcf_text)
+    return {"success": True, **summary}
+
+

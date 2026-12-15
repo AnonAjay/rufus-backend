@@ -50,8 +50,11 @@ class Settings:
 
     whisper_model_size: str = "base"
     piper_voice_path: str = "piper_voices/en/en_US/amy/medium/en_US-amy-medium.onnx"
+    laya_model_path: str = "models/laya"
+    laya_device: str = "cpu"
 
     home_assistant_mcp_url: Optional[str] = None
+    whatsapp_bridge_url: str = "http://127.0.0.1:8080"
 
 
 @lru_cache(maxsize=1)
@@ -82,5 +85,8 @@ def get_settings() -> Settings:
             "PIPER_VOICE_PATH",
             "piper_voices/en/en_US/amy/medium/en_US-amy-medium.onnx",
         ),
+        laya_model_path=os.getenv("LAYA_MODEL_PATH", "models/laya"),
+        laya_device=os.getenv("LAYA_DEVICE", "cpu"),
         home_assistant_mcp_url=os.getenv("HOME_ASSISTANT_MCP_URL"),
+        whatsapp_bridge_url=os.getenv("WHATSAPP_BRIDGE_URL", "http://127.0.0.1:8080"),
     )

@@ -129,16 +129,29 @@ def run_open_app_benchmark(iterations: int = 50) -> dict[str, Any]:
 def run_whatsapp_send_benchmark(iterations: int = 50) -> dict[str, Any]:
     """
     Benchmark whatsapp_send_message across:
-    1. Direct phone number dispatch (+919876543210)
+    1. Direct phone number dispatch (+917719597855)
     2. Resolved SQLite contact ("Mom")
     3. Unsaved contact ("UnknownPerson")
     4. Guard against hallucinated dummy number ("+1234567890")
     5. Empty message validation
     Interleaved with naive baseline (Rule 2).
     """
-    # Initialize SQLite contacts table and seed known contact
+    import tempfile
+    from app.mcp_servers.whatsapp import contacts as wa_contacts
+
+    # Isolate SQLite DB and WhatsApp bridge URL so benchmarks never pollute live DB or send real messages
+    temp_dir = tempfile.TemporaryDirectory()
+    temp_db = Path(temp_dir.name) / "whatsapp.db"
+    orig_db_path = wa_contacts.DB_PATH
+    orig_search_paths = list(wa_tools.DB_SEARCH_PATHS)
+    orig_bridge_url = os.environ.get("WHATSAPP_BRIDGE_URL")
+    wa_contacts.DB_PATH = temp_db
+    wa_tools.DB_SEARCH_PATHS = [temp_db]
+    os.environ["WHATSAPP_BRIDGE_URL"] = "http://127.0.0.1:19999"
+
+    # Initialize isolated SQLite contacts table and seed known test contact
     _init_db()
-    save_or_update_contact("Mom", "+919876543210")
+    save_or_update_contact("Mom", "+917719597855")
 
     raw_samples = []
 
@@ -173,8 +186,8 @@ def run_whatsapp_send_benchmark(iterations: int = 50) -> dict[str, Any]:
 
     # Warmup runs (3 discarded)
     for _ in range(3):
-        wa_tools.whatsapp_send_message("+919876543210", "warmup")
-        naive_send_message_baseline("+919876543210", "warmup")
+        wa_tools.whatsapp_send_message("+917719597855", "warmup")
+        naive_send_message_baseline("+917719597855", "warmup")
 
     times_system = []
     times_baseline = []
@@ -183,11 +196,11 @@ def run_whatsapp_send_benchmark(iterations: int = 50) -> dict[str, Any]:
 
     test_cases = [
         # (recipient, message, expected_valid)
-        ("+919876543210", "Arrived safely at the station", True),
+        ("+917719597855", "Arrived safely at the station", True),
         ("Mom", "Please call me back when free", True),
         ("UnknownPersonX", "Can we meet tomorrow?", False),  # Should gracefully request phone number
         ("+1234567890", "Test message", False),  # Should reject dummy number
-        ("+919876543210", "", False),  # Should reject empty message
+        ("+917719597855", "", False),  # Should reject empty message
     ]
 
     case_results = {tc[0]: [] for tc in test_cases}
@@ -252,6 +265,13 @@ def run_whatsapp_send_benchmark(iterations: int = 50) -> dict[str, Any]:
         os.startfile = orig_startfile
     wa_tools.webbrowser.open = orig_webbrowser_open
     wa_tools._schedule_auto_send = orig_schedule_auto_send
+    wa_contacts.DB_PATH = orig_db_path
+    wa_tools.DB_SEARCH_PATHS = orig_search_paths
+    if orig_bridge_url is None:
+        os.environ.pop("WHATSAPP_BRIDGE_URL", None)
+    else:
+        os.environ["WHATSAPP_BRIDGE_URL"] = orig_bridge_url
+    temp_dir.cleanup()
 
     # Write samples to CSV
     write_csv(

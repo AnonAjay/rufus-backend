@@ -5,12 +5,14 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.laya_router import preload_laya_router
 from app.agent.llm_router import get_completion
 from app.agent.router import router as agent_router
 from app.agent.stt_client import load_whisper_model
 from app.config import get_settings
 from app.db.session import dispose_engine, initialize_database
 from app.devices.router import router as devices_router
+from app.mcp_servers.client_manager import mcp_manager
 from app.realtime.mqtt_client import connect_mqtt, disconnect_mqtt
 from app.reminders.router import router as reminders_router
 from app.settings.router import router as settings_router
@@ -40,7 +42,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         load_whisper_model()
     except Exception as exc:
         logger.warning("Whisper pre-warm failed during startup: %s", exc)
+    try:
+        preload_laya_router()
+    except Exception as exc:
+        logger.warning("Laya pre-warm failed during startup: %s", exc)
+    try:
+        await mcp_manager.connect_all()
+    except Exception as exc:
+        logger.warning("MCP client startup failed during startup: %s", exc)
     yield
+    await mcp_manager.close_all()
     disconnect_mqtt()
     dispose_engine()
 

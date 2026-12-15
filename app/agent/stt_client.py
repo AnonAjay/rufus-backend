@@ -56,7 +56,17 @@ def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
         audio_path = audio_file.name
 
     try:
-        segments, _info = load_whisper_model().transcribe(audio_path)
+        from app.mcp_servers.whatsapp.contacts import get_top_contact_names
+        top_names = get_top_contact_names(limit=25)
+    except Exception:
+        top_names = []
+
+    prompt_hint = "Rufus, WhatsApp, Spotify, Notepad, Calculator"
+    if top_names:
+        prompt_hint = f"{prompt_hint}, {', '.join(top_names)}"
+
+    try:
+        segments, _info = load_whisper_model().transcribe(audio_path, initial_prompt=prompt_hint)
         return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
     except Exception as exc:
         raise SpeechToTextError(f"Local faster-whisper transcription failed: {exc}") from exc

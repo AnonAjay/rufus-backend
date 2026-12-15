@@ -119,6 +119,19 @@ def init_hybrid_database() -> None:
                 ON user_memories(category, updated_at DESC)
             """)
 
+            # 7. Ephemeral Multi-Turn Pending Actions (Confirmation & Disambiguation State)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pending_actions (
+                    session_id TEXT PRIMARY KEY,
+                    tool_name TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    candidates_json TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
         logger.info("Local Rufus hybrid memory database initialized at %s", DB_PATH)
     finally:
         conn.close()
@@ -259,6 +272,31 @@ class HybridMemoryManager:
             # Reverse so chronological order (oldest to newest)
             messages = [{"role": r["sender"], "content": r["text"]} for r in reversed(rows)]
             return messages
+        finally:
+            conn.close()
+
+    def get_recent_actions(self, session_id: str, limit: int = 4) -> List[str]:
+        """Return recent assistant action log strings for session-aware follow-up routing."""
+        conn = _get_connection()
+        try:
+            rows = conn.execute(
+                """
+                SELECT actions FROM messages
+                WHERE session_id = ? AND sender = 'assistant' AND actions IS NOT NULL AND actions != '[]'
+                ORDER BY timestamp DESC
+                LIMIT ?
+                """,
+                (session_id, limit),
+            ).fetchall()
+            recent: list[str] = []
+            for r in rows:
+                try:
+                    parsed = json.loads(r["actions"])
+                    if isinstance(parsed, list):
+                        recent.extend(str(item) for item in parsed if item)
+                except Exception:
+                    continue
+            return recent
         finally:
             conn.close()
 
@@ -480,6 +518,111 @@ class HybridMemoryManager:
             lines.append(f"- [{cat_label}] {title}: {content}")
 
         return "\n".join(lines)
+
+    # =========================================================================
+    # PENDING MULTI-TURN ACTIONS (CONFIRMATION & DISAMBIGUATION STATE)
+    # =========================================================================
+
+    def _ensure_pending_table(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_actions (
+                session_id TEXT PRIMARY KEY,
+                tool_name TEXT NOT NULL,
+                arguments_json TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                candidates_json TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+    def save_pending_action(
+        self,
+        session_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        stage: str,
+        candidates: Optional[List[Dict[str, Any]]] = None,
+        ttl_seconds: int = 300,
+    ) -> None:
+        """Persist a pending confirmation or candidate-selection gate for a session."""
+        from datetime import timedelta
+
+        now_dt = datetime.now(timezone.utc)
+        expires_dt = now_dt + timedelta(seconds=max(30, ttl_seconds))
+        conn = _get_connection()
+        try:
+            with conn:
+                self._ensure_pending_table(conn)
+                conn.execute(
+                    """
+                    INSERT INTO pending_actions (session_id, tool_name, arguments_json, stage, candidates_json, expires_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        tool_name = excluded.tool_name,
+                        arguments_json = excluded.arguments_json,
+                        stage = excluded.stage,
+                        candidates_json = excluded.candidates_json,
+                        expires_at = excluded.expires_at,
+                        created_at = excluded.created_at
+                    """,
+                    (
+                        session_id,
+                        tool_name,
+                        json.dumps(arguments or {}),
+                        stage,
+                        json.dumps(candidates or []),
+                        expires_dt.isoformat(),
+                        now_dt.isoformat(),
+                    ),
+                )
+        finally:
+            conn.close()
+
+    def get_pending_action(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve active pending action for session_id, clearing expired entries."""
+        conn = _get_connection()
+        try:
+            self._ensure_pending_table(conn)
+            row = conn.execute(
+                "SELECT * FROM pending_actions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return None
+
+            try:
+                expires_dt = datetime.fromisoformat(row["expires_at"])
+                if expires_dt.tzinfo is None:
+                    expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) > expires_dt:
+                    with conn:
+                        conn.execute("DELETE FROM pending_actions WHERE session_id = ?", (session_id,))
+                    return None
+            except Exception:
+                pass
+
+            return {
+                "session_id": row["session_id"],
+                "tool_name": row["tool_name"],
+                "arguments": json.loads(row["arguments_json"] or "{}"),
+                "stage": row["stage"],
+                "candidates": json.loads(row["candidates_json"] or "[]"),
+                "expires_at": row["expires_at"],
+                "created_at": row["created_at"],
+            }
+        finally:
+            conn.close()
+
+    def clear_pending_action(self, session_id: str) -> None:
+        """Delete any pending action for a session."""
+        conn = _get_connection()
+        try:
+            with conn:
+                self._ensure_pending_table(conn)
+                conn.execute("DELETE FROM pending_actions WHERE session_id = ?", (session_id,))
+        finally:
+            conn.close()
 
 
 # Global Singleton Instance

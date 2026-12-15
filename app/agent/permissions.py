@@ -29,10 +29,15 @@ INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
 }
 
 # Granular action keys mapped to specific tool names
-ACTION_TOOL_MAP: dict[str, str] = {
+ACTION_TOOL_MAP: dict[str, str | list[str]] = {
     "whatsapp.send": "whatsapp_send_message",
-    "whatsapp.read": "whatsapp_get_last_interaction",
-    "whatsapp.contacts": "whatsapp_search_contacts",
+    "whatsapp.read": [
+        "whatsapp_get_last_interaction",
+        "whatsapp_list_messages",
+        "whatsapp_list_chats",
+        "whatsapp_get_message_context",
+    ],
+    "whatsapp.contacts": ["whatsapp_search_contacts", "whatsapp_save_contact"],
     "spotify.control": "spotify_control",
     "system.volume": "system_volume",
     "system.display": "screen_brightness",
@@ -64,6 +69,8 @@ DEFAULT_PERMISSIONS: dict[str, Any] = {
         "whatsapp_get_last_interaction": True,
         "whatsapp_search_contacts": True,
         "whatsapp_list_messages": True,
+        "whatsapp_list_chats": True,
+        "whatsapp_get_message_context": True,
         "whatsapp_save_contact": True,
         "robot_stunt": True,
         "save_user_memory": True,
@@ -156,8 +163,10 @@ def update_permissions(updates: dict[str, Any]) -> dict[str, Any]:
                     action_key = sub.get("actionKey")
                     sub_enabled = bool(sub.get("enabled", True))
                     if action_key and action_key in ACTION_TOOL_MAP:
-                        target_tool = ACTION_TOOL_MAP[action_key]
-                        current["skills"][target_tool] = enabled and sub_enabled
+                        mapped = ACTION_TOOL_MAP[action_key]
+                        target_tools = mapped if isinstance(mapped, list) else [mapped]
+                        for target_tool in target_tools:
+                            current["skills"][target_tool] = enabled and sub_enabled
 
     save_permissions(current)
     _CACHED_PERMISSIONS = current

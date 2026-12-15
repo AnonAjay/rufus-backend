@@ -62,9 +62,9 @@ TEST_QUERIES: list[dict[str, Any]] = [
     {
         "id": "wa_send_01",
         "category": "whatsapp_send",
-        "query": "Send WhatsApp message to +919876543210 saying I will be late for dinner",
+        "query": "Send WhatsApp message to +917719597855 saying I will be late for dinner",
         "expected_tool": "whatsapp_send_message",
-        "expected_args": {"recipient": "+919876543210", "message": "I will be late for dinner"},
+        "expected_args": {"recipient": "+917719597855", "message": "I will be late for dinner"},
         "borderline": False,
     },
     {
@@ -86,9 +86,9 @@ TEST_QUERIES: list[dict[str, Any]] = [
     {
         "id": "wa_send_04",
         "category": "whatsapp_send",
-        "query": "WhatsApp 9876543210: Hello world!",
+        "query": "WhatsApp 7719597855: Hello world!",
         "expected_tool": "whatsapp_send_message",
-        "expected_args": {"recipient": "9876543210", "message": "Hello world!"},
+        "expected_args": {"recipient": "7719597855", "message": "Hello world!"},
         "borderline": False,
     },
     {

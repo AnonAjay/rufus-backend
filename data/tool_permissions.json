@@ -22,6 +22,8 @@
     "whatsapp_get_last_interaction": true,
     "whatsapp_search_contacts": true,
     "whatsapp_list_messages": true,
+    "whatsapp_list_chats": true,
+    "whatsapp_get_message_context": true,
     "whatsapp_save_contact": true,
     "robot_stunt": true,
     "save_user_memory": true,

@@ -13,8 +13,12 @@ Differentiates:
   Routes to agent_node (LLM with tools=TOOL_DEFINITIONS).
 """
 import logging
+import os
 import re
+from pathlib import Path
 from typing import Literal, TypedDict
+
+from app.config import BASE_DIR, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +38,59 @@ class ClassificationResult(TypedDict):
 _laya_router = None
 _laya_init_failed = False
 
+
+def _build_laya_router():
+    """Initialize Laya Router from local models/laya directory (offline, zero Hub downloads)."""
+    from laya import Router
+
+    settings = get_settings()
+    local_dir = Path(settings.laya_model_path)
+    if not local_dir.is_absolute():
+        local_dir = BASE_DIR / local_dir
+
+    device = settings.laya_device or "cpu"
+    if (local_dir / "rl_agent_config.json").exists():
+        models_map = {"english": str(local_dir)}
+        multi_dir = local_dir / "multilingual"
+        if (multi_dir / "rl_agent_config.json").exists():
+            models_map["multilingual"] = str(multi_dir)
+
+        logger.info("Loading local Laya router from %s (device=%s)", local_dir, device)
+        router = Router(
+            models=models_map,
+            default="english",
+            max_loaded=1,
+            device=device,
+            preload=False,
+            vega=False,
+        )
+        router.preload(["english"])
+        return router
+
+    # Fallback: use existing HF cache offline without re-downloading
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    logger.info("Local Laya dir not found at %s; loading offline HF cache (device=%s)", local_dir, device)
+    return Router(default="english", max_loaded=1, device=device, preload=False, vega=False)
+
+
+def preload_laya_router() -> bool:
+    """Pre-warm local Laya checkpoint during FastAPI lifespan startup."""
+    global _laya_router, _laya_init_failed
+    if _laya_init_failed:
+        return False
+    if _laya_router is not None:
+        return True
+    try:
+        _laya_router = _build_laya_router()
+        return True
+    except ImportError:
+        _laya_init_failed = True
+        logger.info("Laya package not installed; using resilient heuristic router.")
+        return False
+    except Exception as exc:
+        logger.warning("Failed to preload Laya router: %s", exc)
+        return False
+
 DECISION_QUESTIONS = {
     "action_type": {
         "type": "choice",
@@ -48,7 +105,8 @@ DECISION_QUESTIONS = {
             ),
             "action": (
                 "Requests to open or close desktop applications, launch software, send a WhatsApp message, "
-                "control Spotify or system volume, inspect the computer screen with vision, or trigger robot motor stunts."
+                "check recent WhatsApp chats, messages, or replies, control Spotify or system volume, "
+                "inspect the computer screen with vision, or trigger robot motor stunts."
             ),
         },
     },
@@ -79,9 +137,11 @@ ACTION_PATTERNS = [
     # OS & App launches (exclude 'open source', 'open question')
     r"\b(?:open|launch|start|run|close)\b.*?\b(?:app|chrome|browser|vscode|code|whatsapp|spotify|explorer|terminal|antigravity|notepad|calculator|calc)\b",
     r"\b(?:open|launch|start)\s+(?!source\b|question\b|world\b|mind\b)[a-z0-9_\-\.]+",
-    # WhatsApp messaging
+    # WhatsApp messaging & reply checks
     r"\b(?:send|whatsapp|text|message)\b.*?\b(?:to|saying|that)\b",
-    r"\b(?:what\s+did\s+\w+\s+reply|check\s+whatsapp|whatsapp\s+message)\b",
+    r"\b(?:what\s+did\s+\w+(?:\s+\w+)?\s+(?:reply|say|text|message|send)|(?:did|has|have)\s+\w+(?:\s+\w+)?\s+repl(?:y|ied))\b",
+    r"\b(?:any\s+(?:reply|replies|response|messages?)\s+from|check\s+(?:my\s+)?(?:whatsapp|chats?|messages?|replies)|recent\s+(?:whatsapp\s+)?chats?|list\s+(?:my\s+)?chats?)\b",
+    r"\b(?:check\s+whatsapp|whatsapp\s+message)\b",
     # Media & system controls (avoid bare 'spotify' in conversational context)
     r"\b(?:play|pause|resume|skip|mute|unmute)\b",
     r"\b(?:spotify|volume|brightness|sound|audio)\s+(?:up|down|to|\d+|track|song|playlist|music|percent|higher|lower|a\s+bit|thoda|thodi)",
@@ -231,9 +291,8 @@ def classify_intent(text: str) -> ClassificationResult:
     if not _laya_init_failed:
         try:
             if _laya_router is None:
-                from laya import Router
                 logger.info("Initializing Laya System 1 Decision Router...")
-                _laya_router = Router(preload=False)
+                _laya_router = _build_laya_router()
 
             predictions = _laya_router.predict(text, DECISION_QUESTIONS)
             if predictions and isinstance(predictions, dict):
@@ -297,7 +356,7 @@ def classify_intent(text: str) -> ClassificationResult:
                     logger.info("Operational command detected in Tier 2 pre-check; promoting to action path.")
                     return {
                         "action_type": "action",
-                        "persona_intent": persona_choice,
+                        "persona_intent": persona_choice if is_coding else "companion",
                         "confidence": 0.95,
                         "source": "tier2_action_intent_gate",
                         "reason": "Matched verified operational action pattern",

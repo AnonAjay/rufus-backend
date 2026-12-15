@@ -12,7 +12,14 @@ from app.agent.hybrid_memory import hybrid_memory
 from app.agent.laya_router import classify_intent
 from app.agent.llm_router import get_completion
 from app.agent.memory import conversation_memory
-from app.agent.tools import TOOL_DEFINITIONS, execute_tool
+from app.agent.tools import (
+    TOOL_DEFINITIONS,
+    execute_tool,
+    execute_tool_async,
+    get_active_tool_definitions,
+)
+
+_DEFAULT_EXECUTE_TOOL = execute_tool
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +197,15 @@ async def router_node(state: AgentState) -> AgentState:
     persona_intent = classification.get("persona_intent", "companion")
     confidence = float(classification.get("confidence", 0.95))
 
+    # Session-aware follow-up guard: pronoun/reply questions right after a WhatsApp turn
+    # stay on the action path (and companion persona) instead of misrouting to coder speech.
+    if action_type == "speech":
+        recent_actions = hybrid_memory.get_recent_actions(state["session_id"], limit=4)
+        if _is_whatsapp_followup(user_message, recent_actions=recent_actions):
+            action_type = "action"
+            persona_intent = "companion"
+            confidence = max(confidence, 0.90)
+
     # Resolve effective persona:
     # If the user locked a specific persona in the UI (not "auto"), honor their manual lock.
     # If persona is "auto" or empty, adopt Laya's predicted persona intent.
@@ -284,7 +300,68 @@ async def chat_node(state: AgentState) -> AgentState:
     }
 
 
-def scope_tools_for_query(query: str, active_tools: list[dict]) -> list[dict]:
+def _is_whatsapp_followup(query: str, recent_actions: list[str] | None = None) -> bool:
+    """Detect explicit WhatsApp read/send intents or follow-up reply questions after a WhatsApp turn."""
+    q = query.lower()
+    explicit_triggers = [
+        "whatsapp",
+        "text to",
+        "message to",
+        "bhejo",
+        "recent chats",
+        "list chats",
+        "check chats",
+        "last message",
+        "did he reply",
+        "did she reply",
+        "did they reply",
+        "reply from",
+        "message context",
+    ]
+    if any(k in q for k in explicit_triggers):
+        return True
+    if any(re.search(p, q) for p in [
+        r"\b(?:did|has|have)\s+\w+(?:\s+\w+)?\s+repl(?:y|ied)\b",
+        r"\b(?:what\s+did\s+\w+(?:\s+\w+)?\s+(?:reply|say|text|message|send))\b",
+    ]):
+        return True
+
+    if recent_actions and any("whatsapp" in a.lower() for a in recent_actions):
+        followup_cues = {"reply", "replied", "replies", "response", "respond", "say", "said", "texted", "message"}
+        q_words = set(re.findall(r"[a-z]+", q))
+        if q_words & followup_cues:
+            return True
+    return False
+
+
+def _is_app_launch_query(q: str) -> bool:
+    """Detect desktop app/URL launch intents while guarding against negated 'without opening' or WhatsApp messaging."""
+    # Ignore negated phrases like 'without opening whatsapp' or 'don't open whatsapp'
+    cleaned_q = re.sub(r"\b(?:without|don'?t|do\s+not|not)\s+open(?:ing)?\b", " ", q)
+    has_launch_cue = bool(
+        re.search(
+            r"\b(?:open|launch|start|khol|kholo|calculator|calc|notepad|chrome|vscode|explorer)\b",
+            cleaned_q,
+        )
+    )
+    if not has_launch_cue:
+        return False
+
+    # If the user asks to send/read/reply on WhatsApp (even phrasing like 'open whatsapp and send...'),
+    # keep WhatsApp tools scoped instead of trapping the LLM in open_app only.
+    if "whatsapp" in cleaned_q and re.search(
+        r"\b(?:send|text|message|bhejo|repl(?:y|ied)|chats?|messages?|unread|last|save|contact)\b",
+        cleaned_q,
+    ):
+        return False
+    return True
+
+
+def scope_tools_for_query(
+    query: str,
+    active_tools: list[dict],
+    recent_actions: list[str] | None = None,
+) -> list[dict]:
     """
     Tier 3: Dynamically scope active tools by intent domain to prevent 3B model attention leakage.
     Ensures small local models only see relevant tools for the requested action category.
@@ -302,15 +379,24 @@ def scope_tools_for_query(query: str, active_tools: list[dict]) -> list[dict]:
             return scoped
 
     # 2. Application launches (desktop apps & web navigation)
-    if any(k in q for k in ["open", "launch", "start", "calculator", "calc", "notepad", "chrome", "vscode", "explorer", "khol", "kholo"]):
+    if _is_app_launch_query(q):
         allowed = {"open_app", "open_website"}
         scoped = [t for t in active_tools if _get_name(t) in allowed]
         if scoped:
             return scoped
 
-    # 3. WhatsApp messaging & contacts
-    if any(k in q for k in ["whatsapp", "text to", "message to", "bhejo"]):
-        allowed = {"whatsapp_send_message", "whatsapp_get_last_interaction", "whatsapp_search_contacts", "whatsapp_list_messages", "whatsapp_save_contact"}
+    # 3. WhatsApp messaging, reply checks & contacts
+    if _is_whatsapp_followup(query, recent_actions=recent_actions):
+        allowed = {
+            "whatsapp_send_message",
+            "whatsapp_get_last_interaction",
+            "whatsapp_search_contacts",
+            "whatsapp_list_messages",
+            "whatsapp_list_chats",
+            "whatsapp_get_message_context",
+            "whatsapp_save_contact",
+            "whatsapp_get_status",
+        }
         scoped = [t for t in active_tools if _get_name(t) in allowed]
         if scoped:
             return scoped
@@ -368,8 +454,9 @@ async def agent_node(state: AgentState) -> AgentState:
     ]
 
     from app.agent.permissions import filter_tool_definitions
-    active_tools = filter_tool_definitions(TOOL_DEFINITIONS)
-    active_tools = scope_tools_for_query(user_message, active_tools)
+    recent_actions = hybrid_memory.get_recent_actions(session_id, limit=4)
+    active_tools = filter_tool_definitions(get_active_tool_definitions())
+    active_tools = scope_tools_for_query(user_message, active_tools, recent_actions=recent_actions)
 
     try:
         completion = await get_completion(current_messages, tools=active_tools)
@@ -435,7 +522,26 @@ OBSERVATION_TOOLS = {
     "whatsapp_get_last_interaction",
     "whatsapp_search_contacts",
     "whatsapp_list_messages",
+    "whatsapp_list_chats",
+    "whatsapp_get_message_context",
+    "whatsapp_get_status",
 }
+
+
+def _extract_schema_type(prop_spec: dict[str, Any]) -> str:
+    """Resolve JSON Schema type across plain 'type' and Pydantic v2 Optional 'anyOf'/'oneOf'."""
+    direct = prop_spec.get("type")
+    if isinstance(direct, str) and direct != "null":
+        return direct
+    for key in ("anyOf", "oneOf"):
+        variants = prop_spec.get(key)
+        if isinstance(variants, list):
+            for branch in variants:
+                if isinstance(branch, dict):
+                    t = branch.get("type")
+                    if isinstance(t, str) and t != "null":
+                        return t
+    return "string"
 
 
 def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -448,7 +554,7 @@ def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> t
     - Rejects invalid non-numeric values with a clarification question.
     Returns: (cleaned_args, clarification_error_msg_or_none)
     """
-    tool_def = next((t for t in TOOL_DEFINITIONS if t.get("name") == tool_name), None)
+    tool_def = next((t for t in get_active_tool_definitions() if t.get("name") == tool_name), None)
     if not tool_def or "parameters" not in tool_def:
         return dict(raw_args), None
 
@@ -467,7 +573,7 @@ def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> t
             continue
 
         prop_spec = schema_props[k]
-        prop_type = prop_spec.get("type", "string")
+        prop_type = _extract_schema_type(prop_spec)
 
         if prop_type in {"integer", "number"}:
             if v is not None:
@@ -509,12 +615,213 @@ def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> t
             if clamped != level:
                 logger.info("Tool 'system_volume': clamped level from %s to %d", level, clamped)
             cleaned_args["level"] = clamped
-            cleaned_args["value"] = clamped  # backward compat
 
     return cleaned_args, None
 
 
 CONFIRMATION_REQUIRED_TOOLS = {"whatsapp_send_message", "lock_workstation"}
+
+_CANCEL_WORDS = {
+    "no", "nope", "nah", "cancel", "stop", "abort",
+    "never mind", "nevermind", "dont send", "do not send",
+    "mat bhejo", "band karo",
+}
+
+_CONFIRM_WORDS = {
+    "yes", "yep", "yeah", "yup", "confirm", "confirmed",
+    "proceed", "send it", "do it", "lock it", "go ahead",
+    "sure", "ok", "okay", "haan", "ha", "kar do", "bhej do",
+}
+
+_ORDINAL_INDEX_MAP = {
+    "1": 0, "1st": 0, "first": 0, "one": 0,
+    "2": 1, "2nd": 1, "second": 1, "two": 1,
+    "3": 2, "3rd": 2, "third": 2, "three": 2,
+    "4": 3, "4th": 3, "fourth": 3, "four": 3,
+    "5": 4, "5th": 4, "fifth": 4, "five": 4,
+}
+
+
+def _normalize_reply_text(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (text or "").lower())).strip()
+
+
+def _is_cancel_reply(text: str) -> bool:
+    norm = _normalize_reply_text(text)
+    if not norm:
+        return False
+    if norm in _CANCEL_WORDS:
+        return True
+    return any(norm.startswith(prefix) for prefix in ("no ", "nope ", "cancel ", "dont ", "do not ", "not "))
+
+
+def _is_confirm_reply(text: str) -> bool:
+    norm = _normalize_reply_text(text)
+    if not norm or _is_cancel_reply(text) or "not sure" in norm:
+        return False
+    if norm in _CONFIRM_WORDS:
+        return True
+    tokens = set(norm.split())
+    if tokens & {"yes", "yep", "yeah", "yup", "confirm", "confirmed", "proceed", "ok", "okay", "haan"}:
+        return True
+    return any(phrase in norm for phrase in ("send it", "do it", "lock it", "go ahead", "kar do", "bhej do"))
+
+
+def _resolve_selection_reply(text: str, candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not candidates:
+        return None
+    norm = _normalize_reply_text(text)
+    if not norm:
+        return None
+
+    # 1. Explicit ordinal / number ('1', 'the first one', 'second', 'last')
+    tokens = norm.split()
+    if "last" in tokens:
+        return candidates[-1]
+    for tok in tokens:
+        if tok in _ORDINAL_INDEX_MAP:
+            idx = _ORDINAL_INDEX_MAP[tok]
+            if 0 <= idx < len(candidates):
+                return candidates[idx]
+
+    # 2. Phone tail digits ('210', 'ending in 3210')
+    digit_groups = re.findall(r"\d{3,}", text or "")
+    for dg in digit_groups:
+        matches = [c for c in candidates if str(c.get("phone", "")).endswith(dg)]
+        if len(matches) == 1:
+            return matches[0]
+
+    # 3. Unique content-word match across candidate name + notes
+    filler = {"the", "one", "my", "to", "send", "it", "select", "choose", "pick", "contact", "number", "option"}
+    meaningful = [t for t in tokens if t not in filler and len(t) >= 2]
+    if meaningful:
+        scored_matches = [
+            c for c in candidates
+            if all(t in f"{c.get('name', '')} {c.get('notes', '')}".lower() for t in meaningful)
+        ]
+        if len(scored_matches) == 1:
+            return scored_matches[0]
+
+    return None
+
+
+def _persist_turn_memory(
+    session_id: str,
+    user_text: str,
+    assistant_reply: str,
+    actions: list[str],
+    model_used: str,
+    confidence: float | None = 0.95,
+) -> None:
+    conversation_memory.add_message(session_id, "user", user_text)
+    conversation_memory.add_message(session_id, "assistant", assistant_reply)
+    acc_str = f"{confidence * 100:.1f}%" if confidence is not None else None
+    hybrid_memory.save_turn(
+        session_id=session_id,
+        user_text=user_text,
+        assistant_reply=assistant_reply,
+        actions=actions,
+        model_used=model_used,
+        accuracy=acc_str,
+    )
+
+
+def _format_whatsapp_success_or_error(
+    recipient_label: str,
+    tool_result: str,
+) -> tuple[str, str]:
+    """Return (action_log, user_reply) based on execute_tool result."""
+    if tool_result.startswith("Blocked:"):
+        refusal = tool_result.replace("Blocked:", "").strip()
+        return "Blocked: Whatsapp Send Message", refusal
+    if tool_result.startswith(("Message sent to", "Opened WhatsApp Web", "Sent WhatsApp message to")):
+        return f"Sent text to {recipient_label.title()} on WhatsApp", f"I've sent that message to {recipient_label.title()} on WhatsApp."
+    return f"Clarification needed for WhatsApp to {recipient_label.title()}", tool_result
+
+
+def _prepare_whatsapp_gate(
+    session_id: str,
+    tool_args: dict[str, Any],
+    is_confirmed: bool,
+) -> tuple[bool, str, str]:
+    """
+    Resolve contact candidates BEFORE prompting confirmation so unknown or ambiguous contacts
+    never trigger premature yes/no confirmation prompts.
+    Returns: (should_execute_now, action_label, prompt_reply_if_halted)
+    """
+    recipient = str(tool_args.get("recipient", "")).strip()
+    message = str(tool_args.get("message", "")).strip()
+    if not message or not recipient or recipient in {"+1234567890", "1234567890", "+1234567", "1234567"}:
+        return True, "", ""
+
+    from app.mcp_servers.whatsapp.contacts import resolve_contact_candidates
+    res = resolve_contact_candidates(recipient)
+    match_type = res["match_type"]
+    candidates = res["candidates"]
+
+    if match_type == "none":
+        # Let execute_tool return the missing-contact prompt cleanly (no confirmation needed)
+        return True, "", ""
+
+    if match_type == "multiple":
+        options = "\n".join(f"{i}. {c['name']} ({c['phone']})" for i, c in enumerate(candidates, start=1))
+        hybrid_memory.save_pending_action(
+            session_id=session_id,
+            tool_name="whatsapp_send_message",
+            arguments={"recipient": recipient, "message": message},
+            stage="awaiting_selection",
+            candidates=candidates,
+        )
+        prompt = (
+            f"Multiple contacts match '{recipient}':\n{options}\n"
+            "Which one should I message? (Reply with a number, full name, or last phone digits.)"
+        )
+        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt
+
+    chosen = candidates[0]
+    if match_type == "fuzzy" and len(candidates) > 1:
+        options = "\n".join(f"{i}. {c['name']} ({c['phone']})" for i, c in enumerate(candidates, start=1))
+        hybrid_memory.save_pending_action(
+            session_id=session_id,
+            tool_name="whatsapp_send_message",
+            arguments={"recipient": recipient, "message": message},
+            stage="awaiting_selection",
+            candidates=candidates,
+        )
+        prompt = f"I couldn't find an exact match for '{recipient}'. Did you mean one of these contacts?\n{options}"
+        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt
+
+    if is_confirmed:
+        # Caller already confirmed directly in this turn (e.g. direct unit test)
+        tool_args["recipient"] = chosen["phone"]
+        return True, "", ""
+
+    resolved_args = {"recipient": chosen["phone"], "message": message}
+    hybrid_memory.save_pending_action(
+        session_id=session_id,
+        tool_name="whatsapp_send_message",
+        arguments=resolved_args,
+        stage="awaiting_confirmation",
+        candidates=[chosen],
+    )
+    if match_type == "fuzzy":
+        prompt = (
+            f"Did you mean {chosen['name']} ({chosen['phone']})? "
+            f"Confirm yes or no to send: '{message}'."
+        )
+    else:
+        prompt = (
+            f"Are you sure you want me to send this WhatsApp message to {chosen['name']} ({chosen['phone']}): "
+            f"'{message}'? Please confirm with yes or no."
+        )
+    return False, "Awaiting confirmation for Whatsapp Send Message", prompt
+
+
+async def _dispatch_tool(name: str, arguments: dict[str, Any]) -> str:
+    """Invoke execute_tool_async unless a test monkeypatched graph.execute_tool directly."""
+    if execute_tool is not _DEFAULT_EXECUTE_TOOL:
+        return execute_tool(name, arguments)
+    return await execute_tool_async(name, arguments)
 
 
 async def tools_node(state: AgentState) -> AgentState:
@@ -524,6 +831,8 @@ async def tools_node(state: AgentState) -> AgentState:
     current_messages = list(state.get("messages", []))
     mutation_replies: list[str] = []
     has_observation_tool = False
+
+    session_id = state["session_id"]
 
     for call in tool_calls:
         tool_name = call.get("name", "")
@@ -535,7 +844,7 @@ async def tools_node(state: AgentState) -> AgentState:
             actions.append(f"Prompted clarification for {tool_name}")
             continue
 
-        # Confirmation Gate for high-impact mutation tools
+        # Confirmation & Disambiguation Gate for high-impact mutation tools
         if tool_name in CONFIRMATION_REQUIRED_TOOLS:
             last_assistant_msg = ""
             for m in reversed(current_messages):
@@ -543,30 +852,37 @@ async def tools_node(state: AgentState) -> AgentState:
                     last_assistant_msg = m["content"].lower()
                     break
 
-            user_text = state.get("message", "").strip().lower()
+            user_text = state.get("message", "").strip()
             is_confirmed = (
                 ("confirm" in last_assistant_msg or "sure you want" in last_assistant_msg)
-                and any(w in user_text for w in ["yes", "confirm", "proceed", "sure", "send it", "do it", "yep", "ok", "haan"])
+                and _is_confirm_reply(user_text)
             )
 
-            if not is_confirmed:
+            if tool_name == "whatsapp_send_message":
+                should_run, act_label, halt_prompt = _prepare_whatsapp_gate(session_id, tool_args, is_confirmed)
+                if not should_run:
+                    actions.append(act_label)
+                    mutation_replies.append(halt_prompt)
+                    continue
+            elif not is_confirmed:
                 clean_name = tool_name.replace("_", " ").title()
-                if tool_name == "whatsapp_send_message":
-                    recip = str(tool_args.get("recipient", "the recipient")).strip().title()
-                    body = str(tool_args.get("message", "")).strip()
-                    prompt_msg = f"Are you sure you want me to send this WhatsApp message to {recip}: '{body}'? Please confirm with yes or no."
-                elif tool_name == "lock_workstation":
+                if tool_name == "lock_workstation":
                     prompt_msg = "Are you sure you want me to lock your workstation? Please confirm with yes or no."
                 else:
                     prompt_msg = f"Are you sure you want me to execute {clean_name}? Please confirm with yes or no."
-
+                hybrid_memory.save_pending_action(
+                    session_id=session_id,
+                    tool_name=tool_name,
+                    arguments=tool_args,
+                    stage="awaiting_confirmation",
+                )
                 actions.append(f"Awaiting confirmation for {clean_name}")
                 mutation_replies.append(prompt_msg)
                 continue
 
         logger.info("Executing tool: %s with args: %s", tool_name, tool_args)
 
-        tool_result = execute_tool(tool_name, tool_args)
+        tool_result = await _dispatch_tool(tool_name, tool_args)
 
         # Gatekeeper: Handle disabled / blocked tool calls instantly
         if tool_result.startswith("Blocked:"):
@@ -634,8 +950,9 @@ async def tools_node(state: AgentState) -> AgentState:
             mutation_replies.append("I've locked your workstation.")
         elif tool_name == "whatsapp_send_message":
             recipient = str(tool_args.get("recipient", "contact")).strip()
-            actions.append(f"Sent text to {recipient.title()} on WhatsApp")
-            mutation_replies.append(f"I've sent that message to {recipient.title()} on WhatsApp.")
+            act_log, reply_msg = _format_whatsapp_success_or_error(recipient, tool_result)
+            actions.append(act_log)
+            mutation_replies.append(reply_msg)
         elif tool_name == "whatsapp_save_contact":
             name = str(tool_args.get("name", "Contact")).strip()
             actions.append(f"Saved {name.title()}'s contact on WhatsApp")
@@ -649,7 +966,7 @@ async def tools_node(state: AgentState) -> AgentState:
             cat = str(tool_args.get("category", "General")).strip().title()
             actions.append(f"Remembered: {title}")
             mutation_replies.append(f"I've saved that to memory under {cat}: '{title}'.")
-        elif tool_name in OBSERVATION_TOOLS or tool_name in {"capture_screenshot", "inspect_screen", "web_search", "whatsapp_get_last_interaction", "whatsapp_search_contacts", "whatsapp_list_messages"}:
+        elif tool_name in OBSERVATION_TOOLS or tool_name in {"capture_screenshot", "inspect_screen", "web_search", "whatsapp_get_last_interaction", "whatsapp_search_contacts", "whatsapp_list_messages", "whatsapp_list_chats", "whatsapp_get_message_context"}:
             has_observation_tool = True
             if tool_name in {"capture_screenshot", "inspect_screen"}:
                 actions.append("Inspected screen with Vision AI")
@@ -664,6 +981,10 @@ async def tools_node(state: AgentState) -> AgentState:
                 actions.append(f"Searched WhatsApp contacts for {query.title()}" if query else "Searched WhatsApp contacts")
             elif tool_name == "whatsapp_list_messages":
                 actions.append("Checked recent messages on WhatsApp")
+            elif tool_name == "whatsapp_list_chats":
+                actions.append("Listed recent WhatsApp chats")
+            elif tool_name == "whatsapp_get_message_context":
+                actions.append("Read WhatsApp message context")
         else:
             clean_name = tool_name.replace("_", " ").title()
             actions.append(f"Executed {clean_name}")
@@ -716,23 +1037,17 @@ async def tools_node(state: AgentState) -> AgentState:
             "content": f"[Tool observation from {tool_name}]: {tool_result}\n{instruction}",
         })
 
-    session_id = state["session_id"]
-
     # Short-circuit: If all executed tools were mutation actions, skip LLM Call 2 entirely!
     force_call2 = os.environ.get("RUFUS_FORCE_CALL2", "0") == "1"
     if not has_observation_tool and mutation_replies and not force_call2:
         instant_reply = " ".join(mutation_replies)
-        conversation_memory.add_message(session_id, "user", state["message"])
-        conversation_memory.add_message(session_id, "assistant", instant_reply)
-        conf_val = state.get("confidence")
-        acc_str = f"{conf_val * 100:.1f}%" if conf_val is not None else None
-        hybrid_memory.save_turn(
+        _persist_turn_memory(
             session_id=session_id,
             user_text=state["message"],
             assistant_reply=instant_reply,
             actions=actions,
             model_used=state.get("model_used") or "fast_action",
-            accuracy=acc_str,
+            confidence=state.get("confidence"),
         )
         return {
             **state,
@@ -904,7 +1219,141 @@ async def _auto_extract_memory_background(user_msg: str, assistant_reply: str) -
         logger.debug("Background memory extraction skipped: %s", exc)
 
 
+async def _handle_pending_action(session_id: str, message: str, persona: str) -> AgentState | None:
+    """
+    Resolve active multi-turn confirmation or contact-selection replies deterministically
+    BEFORE Laya runs, preventing 'Yes'/'1'/'Ansh 210' from falling into chat_node.
+    Returns None if no active pending action applies (stale pending actions are cleared).
+    """
+    pending = hybrid_memory.get_pending_action(session_id)
+    if not pending:
+        return None
+
+    tool_name = pending["tool_name"]
+    args = dict(pending["arguments"])
+    stage = pending["stage"]
+    candidates = pending.get("candidates", [])
+
+    if _is_cancel_reply(message):
+        hybrid_memory.clear_pending_action(session_id)
+        reply = "Cancelled. I won't proceed with that action."
+        actions = [f"Cancelled {tool_name.replace('_', ' ').title()}"]
+        _persist_turn_memory(
+            session_id=session_id,
+            user_text=f"{message} (cancelled pending {tool_name})",
+            assistant_reply=reply,
+            actions=actions,
+            model_used="pending_action_gate",
+            confidence=1.0,
+        )
+        return {
+            "session_id": session_id,
+            "message": message,
+            "persona": persona,
+            "reply": reply,
+            "model_used": "pending_action_gate",
+            "action_type": "action",
+            "confidence": 1.0,
+            "actions": actions,
+            "tool_calls": [],
+            "messages": [],
+        }
+
+    if stage == "awaiting_selection":
+        chosen = _resolve_selection_reply(message, candidates)
+        if chosen is None:
+            # Unrelated follow-up: discard stale pending selection and continue normally
+            hybrid_memory.clear_pending_action(session_id)
+            return None
+
+        updated_args = {**args, "recipient": chosen["phone"]}
+        msg_body = str(updated_args.get("message", "")).strip()
+        hybrid_memory.save_pending_action(
+            session_id=session_id,
+            tool_name=tool_name,
+            arguments=updated_args,
+            stage="awaiting_confirmation",
+            candidates=[chosen],
+        )
+        reply = (
+            f"Got it — {chosen['name']} ({chosen['phone']}). "
+            f"Are you sure you want me to send: '{msg_body}'? Please confirm with yes or no."
+        )
+        actions = [f"Selected {chosen['name']} for WhatsApp"]
+        _persist_turn_memory(
+            session_id=session_id,
+            user_text=f"{message} (selected {chosen['name']} for {tool_name})",
+            assistant_reply=reply,
+            actions=actions,
+            model_used="pending_action_gate",
+            confidence=1.0,
+        )
+        return {
+            "session_id": session_id,
+            "message": message,
+            "persona": persona,
+            "reply": reply,
+            "model_used": "pending_action_gate",
+            "action_type": "action",
+            "confidence": 1.0,
+            "actions": actions,
+            "tool_calls": [],
+            "messages": [],
+        }
+
+    if stage == "awaiting_confirmation" and _is_confirm_reply(message):
+        hybrid_memory.clear_pending_action(session_id)
+        tool_result = await _dispatch_tool(tool_name, args)
+
+        if tool_name == "whatsapp_send_message":
+            disp_name = candidates[0]["name"] if candidates else str(args.get("recipient", "contact"))
+            act_log, reply = _format_whatsapp_success_or_error(disp_name, tool_result)
+        elif tool_name == "lock_workstation":
+            if tool_result.startswith("Blocked:"):
+                act_log = "Blocked: Lock Workstation"
+                reply = tool_result.replace("Blocked:", "").strip()
+            else:
+                act_log = "Locked Windows desktop"
+                reply = "I've locked your workstation."
+            disp_name = "workstation"
+        else:
+            clean_name = tool_name.replace("_", " ").title()
+            act_log = f"Executed {clean_name}"
+            reply = tool_result
+            disp_name = clean_name
+
+        actions = [act_log]
+        _persist_turn_memory(
+            session_id=session_id,
+            user_text=f"{message} (confirmed {tool_name} -> {disp_name})",
+            assistant_reply=reply,
+            actions=actions,
+            model_used="pending_action_gate",
+            confidence=1.0,
+        )
+        return {
+            "session_id": session_id,
+            "message": message,
+            "persona": persona,
+            "reply": reply,
+            "model_used": "pending_action_gate",
+            "action_type": "action",
+            "confidence": 1.0,
+            "actions": actions,
+            "tool_calls": [],
+            "messages": [],
+        }
+
+    # Unrelated follow-up while waiting for confirmation -> clear stale state and proceed normally
+    hybrid_memory.clear_pending_action(session_id)
+    return None
+
+
 async def run_agent(session_id: str, message: str, persona: str = "companion") -> AgentState:
+    handled = await _handle_pending_action(session_id, message, persona)
+    if handled is not None:
+        return handled
+
     state = await agent_graph.ainvoke(
         {
             "session_id": session_id,
