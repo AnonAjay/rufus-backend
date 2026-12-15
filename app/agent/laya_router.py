@@ -160,7 +160,8 @@ ACTION_PATTERNS = [
     # Physical stunts / Robot movements
     r"\b(?:sit|stand|wag|backflip|dance|walk|bark|stunt|move)\b",
     # Productivity & Timers
-    r"\b(?:set\s+(?:a\s+)?timer|start\s+(?:a\s+)?timer|focus\s+mode|pomodoro)\b",
+    r"\b(?:set|start|pause|resume|stop|cancel|reset|check|add\s+\d+\s+(?:min|mins|minutes|sec|secs|seconds)(?:\s+to)?)\b.*?\b(?:timer|pomodoro|countdown)\b",
+    r"\b(?:how\s+much\s+time\s+(?:is\s+)?left|timer\s+status|focus\s+mode|pomodoro)\b",
     # System locks & power actions (shutdown / restart / sleep)
     r"\b(?:lock\s+(?:my\s+)?(?:pc|computer|laptop|workstation|screen))\b",
     r"\b(?:shut\s*down|shutdown|restart|reboot|hibernate|power\s+off)\b",

@@ -470,6 +470,19 @@ def scope_tools_for_query(
         if scoped:
             return scoped
 
+    # 4b. Focus & Timers (single active focus timer)
+    if any(
+        k in q
+        for k in [
+            "timer", "pomodoro", "countdown", "focus session", "stopwatch",
+            "time left", "remaining time",
+        ]
+    ):
+        allowed = {"timer_control", "timer_status"}
+        scoped = [t for t in active_tools if _get_name(t) in allowed]
+        if scoped:
+            return scoped
+
     # 5. Live observation & Vision AI (search & screen inspection)
     if any(k in q for k in ["search", "weather", "forecast", "news", "price", "stock", "look up", "screen", "display", "monitor", "screenshot", "terminal", "dekho"]):
         allowed = {"web_search", "inspect_screen", "capture_screenshot"}
@@ -568,6 +581,7 @@ MUTATION_TOOLS = {
     "open_app",
     "open_website",
     "spotify_control",
+    "timer_control",
     "system_volume",
     "screen_brightness",
     "lock_workstation",
@@ -584,6 +598,7 @@ OBSERVATION_TOOLS = {
     "capture_screenshot",
     "spotify_get_current_track",
     "spotify_library",
+    "timer_status",
     "whatsapp_get_last_interaction",
     "whatsapp_search_contacts",
     "whatsapp_list_messages",
@@ -1049,6 +1064,10 @@ async def tools_node(state: AgentState) -> AgentState:
             query_arg = str(tool_args.get("query") or tool_args.get("target") or "").strip()
             actions.append(f"Spotify: {cmd.title()} '{query_arg}'" if query_arg else f"Spotify: {cmd.title()}")
             mutation_replies.append(tool_result)
+        elif tool_name == "timer_control":
+            t_act = str(tool_args.get("action", "start")).strip()
+            actions.append(f"Timer: {t_act.replace('_', ' ').title()}")
+            mutation_replies.append(tool_result)
         elif tool_name == "system_volume":
             lvl = tool_args.get("level") if "level" in tool_args else tool_args.get("value")
             act = str(tool_args.get("action", "adjusted")).strip().lower()
@@ -1115,6 +1134,8 @@ async def tools_node(state: AgentState) -> AgentState:
             elif tool_name == "spotify_library":
                 lib_act = str(tool_args.get("action", "library")).replace("_", " ")
                 actions.append(f"Spotify library: {lib_act}")
+            elif tool_name == "timer_status":
+                actions.append("Checked active focus timer status")
             elif tool_name == "whatsapp_get_last_interaction":
                 contact = str(tool_args.get("contact", "contact")).strip()
                 actions.append(f"Read {contact.title()}'s reply on WhatsApp")

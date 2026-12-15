@@ -20,6 +20,8 @@
     "spotify_control": true,
     "spotify_get_current_track": true,
     "spotify_library": true,
+    "timer_control": true,
+    "timer_status": true,
     "whatsapp_send_message": true,
     "whatsapp_get_last_interaction": true,
     "whatsapp_search_contacts": true,

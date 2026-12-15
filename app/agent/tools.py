@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from app.mcp_servers.client_manager import extract_fastmcp_tools
 from app.mcp_servers.spotify.server import mcp as spotify_mcp
+from app.mcp_servers.timer.server import mcp as timer_mcp
 from app.mcp_servers.whatsapp.server import mcp as whatsapp_mcp
 from app.mcp_servers.workstation.server import mcp as workstation_mcp
 from app.mcp_servers.workstation.tools import APP_ALLOWLIST
@@ -24,6 +25,9 @@ _WORKSTATION_TOOL_DEFINITIONS, _WORKSTATION_TOOL_REGISTRY = extract_fastmcp_tool
 )
 _SPOTIFY_TOOL_DEFINITIONS, _SPOTIFY_TOOL_REGISTRY = extract_fastmcp_tools(
     "spotify", spotify_mcp, namespace_prefix=False
+)
+_TIMER_TOOL_DEFINITIONS, _TIMER_TOOL_REGISTRY = extract_fastmcp_tools(
+    "timer", timer_mcp, namespace_prefix=False
 )
 
 
@@ -139,6 +143,7 @@ TOOL_DEFINITIONS = [
         },
     },
     *_SPOTIFY_TOOL_DEFINITIONS,
+    *_TIMER_TOOL_DEFINITIONS,
     {
         "name": "save_user_memory",
         "description": "Saves an important user fact, active project checkpoint, or personal preference to persistent memory for long-term recall.",
@@ -171,6 +176,7 @@ TOOL_REGISTRY: dict[str, Callable[..., Any]] = {
     **({"capture_screenshot": _inspect_fn} if _inspect_fn is not None else {}),
     "web_search": web_search,
     **_SPOTIFY_TOOL_REGISTRY,
+    **_TIMER_TOOL_REGISTRY,
     "save_user_memory": save_user_memory,
     **_WHATSAPP_TOOL_REGISTRY,
 }

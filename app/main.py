@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from typing import AsyncIterator
@@ -13,6 +14,8 @@ from app.config import get_settings
 from app.db.session import dispose_engine, initialize_database
 from app.devices.router import router as devices_router
 from app.mcp_servers.client_manager import mcp_manager
+from app.productivity.app_tracker import focus_usage_loop
+from app.productivity.router import router as timers_router
 from app.realtime.mqtt_client import connect_mqtt, disconnect_mqtt
 from app.reminders.router import router as reminders_router
 from app.settings.router import router as settings_router
@@ -50,7 +53,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await mcp_manager.connect_all()
     except Exception as exc:
         logger.warning("MCP client startup failed during startup: %s", exc)
+    focus_task = asyncio.create_task(focus_usage_loop())
     yield
+    focus_task.cancel()
+    try:
+        await focus_task
+    except asyncio.CancelledError:
+        pass
     await mcp_manager.close_all()
     disconnect_mqtt()
     dispose_engine()
@@ -84,6 +93,7 @@ def create_app() -> FastAPI:
     app.include_router(reminders_router)
     app.include_router(settings_router)
     app.include_router(stunts_router)
+    app.include_router(timers_router)
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

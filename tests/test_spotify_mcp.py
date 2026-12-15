@@ -14,10 +14,18 @@ from app.mcp_servers.spotify import auth as sp_auth
 from app.mcp_servers.spotify import tools as sp_tools
 
 
+from dataclasses import replace
+
 def _isolate_spotify(monkeypatch, tmp_path: Path):
     db_path = tmp_path / "spotify.db"
     monkeypatch.setattr(sp_auth, "DB_PATH", db_path)
     monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    base_settings = sp_auth.get_settings()
+    monkeypatch.setattr(
+        sp_auth,
+        "get_settings",
+        lambda: replace(base_settings, spotify_client_id=None),
+    )
     return db_path
 
 

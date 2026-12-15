@@ -55,6 +55,14 @@ DEFAULT_MCP_SERVERS: list[McpServerConfig] = [
         namespace_prefix=False,
         call_timeout_seconds=25.0,
     ),
+    McpServerConfig(
+        name="timer",
+        module="app.mcp_servers.timer.server",
+        cwd=BACKEND_DIR,
+        enabled=True,
+        namespace_prefix=False,
+        call_timeout_seconds=15.0,
+    ),
 ]
 
 
