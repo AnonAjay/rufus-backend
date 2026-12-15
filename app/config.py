@@ -48,13 +48,16 @@ class Settings:
     ollama_api_base: str = "http://127.0.0.1:11434"
     ollama_timeout: int = 180
 
-    whisper_model_size: str = "base"
+    whisper_model_size: str = "small"
     piper_voice_path: str = "piper_voices/en/en_US/amy/medium/en_US-amy-medium.onnx"
     laya_model_path: str = "models/laya"
     laya_device: str = "cpu"
 
     home_assistant_mcp_url: Optional[str] = None
     whatsapp_bridge_url: str = "http://127.0.0.1:8080"
+    spotify_client_id: Optional[str] = None
+    spotify_client_secret: Optional[str] = None
+    spotify_redirect_uri: str = "http://127.0.0.1:8000/agent/spotify/callback"
 
 
 @lru_cache(maxsize=1)
@@ -80,7 +83,7 @@ def get_settings() -> Settings:
         ollama_model=os.getenv("OLLAMA_MODEL", "ollama/llama3.2:latest"),
         ollama_api_base=os.getenv("OLLAMA_API_BASE", "http://127.0.0.1:11434"),
         ollama_timeout=_as_int(os.getenv("OLLAMA_TIMEOUT"), 180),
-        whisper_model_size=os.getenv("WHISPER_MODEL_SIZE", "base"),
+        whisper_model_size=os.getenv("WHISPER_MODEL_SIZE", "small"),
         piper_voice_path=os.getenv(
             "PIPER_VOICE_PATH",
             "piper_voices/en/en_US/amy/medium/en_US-amy-medium.onnx",
@@ -89,4 +92,7 @@ def get_settings() -> Settings:
         laya_device=os.getenv("LAYA_DEVICE", "cpu"),
         home_assistant_mcp_url=os.getenv("HOME_ASSISTANT_MCP_URL"),
         whatsapp_bridge_url=os.getenv("WHATSAPP_BRIDGE_URL", "http://127.0.0.1:8080"),
+        spotify_client_id=os.getenv("SPOTIFY_CLIENT_ID"),
+        spotify_client_secret=os.getenv("SPOTIFY_CLIENT_SECRET"),
+        spotify_redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8000/agent/spotify/callback"),
     )

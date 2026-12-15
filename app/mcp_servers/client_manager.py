@@ -47,6 +47,14 @@ DEFAULT_MCP_SERVERS: list[McpServerConfig] = [
         namespace_prefix=False,
         call_timeout_seconds=65.0,
     ),
+    McpServerConfig(
+        name="spotify",
+        module="app.mcp_servers.spotify.server",
+        cwd=BACKEND_DIR,
+        enabled=True,
+        namespace_prefix=False,
+        call_timeout_seconds=25.0,
+    ),
 ]
 
 

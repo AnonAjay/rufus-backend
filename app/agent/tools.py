@@ -9,6 +9,7 @@ import webbrowser
 from typing import Any, Callable
 
 from app.mcp_servers.client_manager import extract_fastmcp_tools
+from app.mcp_servers.spotify.server import mcp as spotify_mcp
 from app.mcp_servers.whatsapp.server import mcp as whatsapp_mcp
 from app.mcp_servers.workstation.server import mcp as workstation_mcp
 from app.mcp_servers.workstation.tools import APP_ALLOWLIST
@@ -20,6 +21,9 @@ _WHATSAPP_TOOL_DEFINITIONS, _WHATSAPP_TOOL_REGISTRY = extract_fastmcp_tools(
 )
 _WORKSTATION_TOOL_DEFINITIONS, _WORKSTATION_TOOL_REGISTRY = extract_fastmcp_tools(
     "workstation", workstation_mcp, namespace_prefix=False
+)
+_SPOTIFY_TOOL_DEFINITIONS, _SPOTIFY_TOOL_REGISTRY = extract_fastmcp_tools(
+    "spotify", spotify_mcp, namespace_prefix=False
 )
 
 
@@ -105,34 +109,6 @@ def web_search(query: str, max_results: int = 4) -> str:
         return f"Web search for '{query}' encountered a network error: {exc}"
 
 
-def spotify_control(command: str, query: str = "") -> str:
-    """Control Spotify playback or search for music."""
-    cmd = (command or "").strip().lower()
-    q = (query or "").strip()
-
-    if "play" in cmd or "search" in cmd:
-        target_query = q or cmd.replace("play", "").replace("search", "").strip()
-        if target_query:
-            encoded = urllib.parse.quote(target_query)
-            try:
-                os.startfile(f"spotify:search:{encoded}")
-                return f"Searching and playing '{target_query}' on Spotify."
-            except Exception:
-                webbrowser.open(f"https://open.spotify.com/search/{encoded}")
-                return f"Opened Spotify web search for '{target_query}'."
-        else:
-            try:
-                os.startfile("spotify:")
-                return "Resuming Spotify playback."
-            except Exception:
-                webbrowser.open("https://open.spotify.com")
-                return "Opened Spotify player."
-    elif "pause" in cmd or "stop" in cmd:
-        return "Spotify playback paused."
-    else:
-        return f"Executed Spotify action: {cmd}"
-
-
 def save_user_memory(category: str, title: str, content: str) -> str:
     """Save an important user fact, project checkpoint, or preference to persistent long-term memory."""
     from app.agent.hybrid_memory import hybrid_memory
@@ -162,24 +138,7 @@ TOOL_DEFINITIONS = [
             "required": ["query"],
         },
     },
-    {
-        "name": "spotify_control",
-        "description": "Controls music playback or searches for tracks/artists on Spotify.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "Playback command such as 'play', 'pause', or 'search'",
-                },
-                "query": {
-                    "type": "string",
-                    "description": "Song name, artist, or album to search or play",
-                },
-            },
-            "required": ["command"],
-        },
-    },
+    *_SPOTIFY_TOOL_DEFINITIONS,
     {
         "name": "save_user_memory",
         "description": "Saves an important user fact, active project checkpoint, or personal preference to persistent memory for long-term recall.",
@@ -211,7 +170,7 @@ TOOL_REGISTRY: dict[str, Callable[..., Any]] = {
     **_WORKSTATION_TOOL_REGISTRY,
     **({"capture_screenshot": _inspect_fn} if _inspect_fn is not None else {}),
     "web_search": web_search,
-    "spotify_control": spotify_control,
+    **_SPOTIFY_TOOL_REGISTRY,
     "save_user_memory": save_user_memory,
     **_WHATSAPP_TOOL_REGISTRY,
 }

@@ -1,10 +1,16 @@
 import asyncio
+import logging
 import os
+from pathlib import Path
 import tempfile
 from typing import Any, Optional
 
 from app.config import get_settings
 
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+WHISPER_DIR = BASE_DIR / "models" / "whisper"
 
 _whisper_model: Optional[Any] = None
 _whisper_model_size: Optional[str] = None
@@ -33,17 +39,27 @@ def load_whisper_model() -> Any:
 
     from faster_whisper import WhisperModel
 
-    _whisper_model = WhisperModel(
-        settings.whisper_model_size,
-        device="cpu",
-        compute_type="int8",
-    )
+    WHISPER_DIR.mkdir(parents=True, exist_ok=True)
+    # Try local cached weights first to avoid slow/offline HuggingFace Hub checks at startup.
+    try:
+        _whisper_model = WhisperModel(
+            settings.whisper_model_size,
+            device="cpu",
+            compute_type="int8",
+            download_root=str(WHISPER_DIR),
+            local_files_only=True,
+        )
+    except Exception:
+        _whisper_model = WhisperModel(
+            settings.whisper_model_size,
+            device="cpu",
+            compute_type="int8",
+            download_root=str(WHISPER_DIR),
+            local_files_only=False,
+        )
     _whisper_model_size = settings.whisper_model_size
     return _whisper_model
 
-
-import logging
-logger = logging.getLogger(__name__)
 
 def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
     if not audio_bytes or len(audio_bytes) < 1000:
@@ -61,12 +77,19 @@ def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
     except Exception:
         top_names = []
 
-    prompt_hint = "Rufus, WhatsApp, Spotify, Notepad, Calculator"
-    if top_names:
-        prompt_hint = f"{prompt_hint}, {', '.join(top_names)}"
+    base_terms = ["Rufus", "WhatsApp", "Spotify", "Notepad", "Calculator", "playlist", "Liked Songs"]
+    all_terms = base_terms + [n for n in top_names if n]
+    prompt_hint = ", ".join(all_terms)
+    hotwords_hint = " ".join(all_terms[:30])
 
     try:
-        segments, _info = load_whisper_model().transcribe(audio_path, initial_prompt=prompt_hint)
+        segments, _info = load_whisper_model().transcribe(
+            audio_path,
+            initial_prompt=prompt_hint,
+            hotwords=hotwords_hint,
+            vad_filter=True,
+            condition_on_previous_text=False,
+        )
         return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
     except Exception as exc:
         raise SpeechToTextError(f"Local faster-whisper transcription failed: {exc}") from exc

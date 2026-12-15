@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi import File, Form, UploadFile
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from app.agent.graph import run_agent
@@ -332,5 +333,77 @@ async def import_whatsapp_contacts_vcf(file: UploadFile = File(...)):
 
     summary = import_contacts_vcf(vcf_text)
     return {"success": True, **summary}
+
+
+# --- Spotify OAuth 2.0 PKCE & Account Status Endpoints ---
+
+class SpotifyClientConfigRequest(BaseModel):
+    client_id: str = Field(..., min_length=8)
+
+
+@router.get("/spotify/status")
+async def get_spotify_status_endpoint():
+    """Return non-secret Spotify connection and Free vs Premium mode status."""
+    from app.mcp_servers.spotify.auth import get_spotify_auth_status
+    return get_spotify_auth_status()
+
+
+@router.post("/spotify/client-config")
+async def save_spotify_client_config(req: SpotifyClientConfigRequest):
+    """Save Spotify Developer App Client ID from UI settings into SQLite."""
+    from app.mcp_servers.spotify.auth import get_spotify_auth_status, save_client_id
+    save_client_id(req.client_id)
+    return {"success": True, "status": get_spotify_auth_status()}
+
+
+@router.get("/spotify/auth-url")
+async def get_spotify_auth_url(client_id: str | None = None):
+    """Generate an OAuth 2.0 PKCE consent URL for connecting Free or Premium Spotify accounts."""
+    from app.mcp_servers.spotify.auth import create_pkce_auth_url
+    try:
+        return create_pkce_auth_url(client_id_override=client_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/spotify/callback", response_class=HTMLResponse)
+async def spotify_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    """Handle Spotify OAuth PKCE redirect, detect account tier via /v1/me, and store tokens."""
+    from app.mcp_servers.spotify.auth import exchange_pkce_callback
+
+    if error:
+        return HTMLResponse(
+            f"<html><body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;padding:40px;'>"
+            f"<h2>Spotify authorization denied</h2><p>{error}</p></body></html>",
+            status_code=400,
+        )
+
+    try:
+        info = exchange_pkce_callback(code or "", state or "")
+        tier_label = "Premium Web API" if info["product"] == "premium" else "Free (Local Media Controls)"
+        return HTMLResponse(
+            f"<html><body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;padding:40px;'>"
+            f"<h2 style='color:#22d3ee;'>Spotify Connected</h2>"
+            f"<p>Signed in as <b>{info['display_name']}</b> &mdash; Tier: <b>{tier_label}</b>.</p>"
+            f"<p>You can close this tab and return to Rufus.</p></body></html>"
+        )
+    except Exception as exc:
+        return HTMLResponse(
+            f"<html><body style='background:#0b1120;color:#fca5a5;font-family:sans-serif;padding:40px;'>"
+            f"<h2>Spotify connection failed</h2><p>{exc}</p></body></html>",
+            status_code=400,
+        )
+
+
+@router.post("/spotify/disconnect")
+async def disconnect_spotify_endpoint():
+    """Clear stored Spotify OAuth tokens cleanly."""
+    from app.mcp_servers.spotify.auth import disconnect_spotify, get_spotify_auth_status
+    disconnect_spotify()
+    return {"success": True, "status": get_spotify_auth_status()}
 
 

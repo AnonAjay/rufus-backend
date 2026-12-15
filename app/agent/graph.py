@@ -198,14 +198,22 @@ async def router_node(state: AgentState) -> AgentState:
     persona_intent = classification.get("persona_intent", "companion")
     confidence = float(classification.get("confidence", 0.95))
 
-    # Session-aware follow-up guard: pronoun/reply questions right after a WhatsApp turn
-    # stay on the action path (and companion persona) instead of misrouting to coder speech.
+    # Session-aware follow-up guard: uses ONLY trusted server-recorded recent_actions (never raw prompt text).
     if action_type == "speech":
         recent_actions = hybrid_memory.get_recent_actions(state["session_id"], limit=4)
         if _is_whatsapp_followup(user_message, recent_actions=recent_actions):
             action_type = "action"
             persona_intent = "companion"
             confidence = max(confidence, 0.90)
+        elif _is_media_or_volume_followup(
+            user_message,
+            recent_actions=recent_actions,
+            classification_source=str(classification.get("source", "")),
+            laya_speech_score=confidence,
+        ):
+            action_type = "action"
+            persona_intent = "companion"
+            confidence = max(1.0 - confidence, 0.88) if classification.get("source") == "tier2_action_intent_gate" else max(confidence, 0.88)
 
     # Resolve effective persona:
     # If the user locked a specific persona in the UI (not "auto"), honor their manual lock.
@@ -335,6 +343,42 @@ def _is_whatsapp_followup(query: str, recent_actions: list[str] | None = None) -
     return False
 
 
+def _is_media_or_volume_followup(
+    query: str,
+    recent_actions: list[str] | None = None,
+    classification_source: str = "",
+    laya_speech_score: float = 1.0,
+) -> str | None:
+    """Detect Spotify/volume correction follow-ups using trusted recent_actions metadata only."""
+    if not recent_actions:
+        return None
+    joined = " ".join(recent_actions).lower()
+    has_recent_spotify = "spotify" in joined
+    has_recent_volume = "volume" in joined
+    if not (has_recent_spotify or has_recent_volume):
+        return None
+
+    q = query.strip().lower()
+    # Explicit percentage or number follow-up (e.g. "its 100%", "make it 80") after volume/spotify turn
+    if re.search(r"\b\d{1,3}\s*%", q) or re.fullmatch(r"(?:its|it's|make\s+it|to)?\s*\d{1,3}%?", q):
+        return "volume"
+
+    spotify_correction_cues = (
+        "original", "version", "karaoke", "orchestra", "cover", "live",
+        "music name", "song name", "not that", "wrong song", "wrong track",
+        "the weeknd", "artist", "singer",
+    )
+    if has_recent_spotify and any(cue in q for cue in spotify_correction_cues):
+        return "spotify"
+
+    # If Laya strongly predicted action (>= 85%) and Tier 2 demoted it during an active Spotify/volume session
+    if classification_source == "tier2_action_intent_gate" and laya_speech_score <= 0.15:
+        if q not in {"yes", "no", "ok", "okay", "thanks", "thank you", "bye"}:
+            return "spotify" if has_recent_spotify else "volume"
+
+    return None
+
+
 def _is_app_launch_query(q: str) -> bool:
     """Detect desktop app/URL launch intents while guarding against negated 'without opening' or WhatsApp messaging."""
     # Ignore negated phrases like 'without opening whatsapp' or 'don't open whatsapp'
@@ -373,7 +417,8 @@ def scope_tools_for_query(
         return t.get("name") or t.get("function", {}).get("name") or ""
 
     # 1. System controls (volume, sound, mute, brightness, workstation lock & power)
-    if any(
+    followup_domain = _is_media_or_volume_followup(query, recent_actions=recent_actions)
+    if followup_domain == "volume" or any(
         k in q
         for k in [
             "volume", "sound", "aawaz", "mute", "unmute", "audio", "brightness",
@@ -411,8 +456,16 @@ def scope_tools_for_query(
             return scoped
 
     # 4. Media & Music (Spotify)
-    if any(k in q for k in ["spotify", "song", "track", "music", "play", "pause", "resume", "skip", "gaana"]):
-        allowed = {"spotify_control"}
+    if followup_domain == "spotify" or any(
+        k in q
+        for k in [
+            "spotify", "song", "track", "music", "play", "pause", "resume",
+            "skip", "next song", "next track", "previous song", "previous track",
+            "what song", "currently playing", "gaana", "playlist", "liked song",
+            "like this", "top track", "recently played",
+        ]
+    ):
+        allowed = {"spotify_control", "spotify_get_current_track", "spotify_library"}
         scoped = [t for t in active_tools if _get_name(t) in allowed]
         if scoped:
             return scoped
@@ -529,6 +582,8 @@ OBSERVATION_TOOLS = {
     "web_search",
     "inspect_screen",
     "capture_screenshot",
+    "spotify_get_current_track",
+    "spotify_library",
     "whatsapp_get_last_interaction",
     "whatsapp_search_contacts",
     "whatsapp_list_messages",
@@ -991,13 +1046,9 @@ async def tools_node(state: AgentState) -> AgentState:
             mutation_replies.append(f"I've opened {display_url} in your browser.")
         elif tool_name == "spotify_control":
             cmd = str(tool_args.get("command", "control")).strip()
-            target = str(tool_args.get("target", "")).strip()
-            if target:
-                actions.append(f"Spotify: {cmd.title()} '{target}'")
-                mutation_replies.append(f"Spotify: {cmd.title()} '{target}'.")
-            else:
-                actions.append(f"Spotify: {cmd.title()}")
-                mutation_replies.append(f"Spotify {cmd.title()} executed.")
+            query_arg = str(tool_args.get("query") or tool_args.get("target") or "").strip()
+            actions.append(f"Spotify: {cmd.title()} '{query_arg}'" if query_arg else f"Spotify: {cmd.title()}")
+            mutation_replies.append(tool_result)
         elif tool_name == "system_volume":
             lvl = tool_args.get("level") if "level" in tool_args else tool_args.get("value")
             act = str(tool_args.get("action", "adjusted")).strip().lower()
@@ -1052,13 +1103,18 @@ async def tools_node(state: AgentState) -> AgentState:
             cat = str(tool_args.get("category", "General")).strip().title()
             actions.append(f"Remembered: {title}")
             mutation_replies.append(f"I've saved that to memory under {cat}: '{title}'.")
-        elif tool_name in OBSERVATION_TOOLS or tool_name in {"capture_screenshot", "inspect_screen", "web_search", "whatsapp_get_last_interaction", "whatsapp_search_contacts", "whatsapp_list_messages", "whatsapp_list_chats", "whatsapp_get_message_context"}:
+        elif tool_name in OBSERVATION_TOOLS or tool_name in {"capture_screenshot", "inspect_screen", "web_search", "spotify_get_current_track", "whatsapp_get_last_interaction", "whatsapp_search_contacts", "whatsapp_list_messages", "whatsapp_list_chats", "whatsapp_get_message_context"}:
             has_observation_tool = True
             if tool_name in {"capture_screenshot", "inspect_screen"}:
                 actions.append("Inspected screen with Vision AI")
             elif tool_name == "web_search":
                 query = str(tool_args.get("query", "")).strip()
                 actions.append(f"Searched web for '{query}'" if query else "Searched web")
+            elif tool_name == "spotify_get_current_track":
+                actions.append("Checked currently playing Spotify track")
+            elif tool_name == "spotify_library":
+                lib_act = str(tool_args.get("action", "library")).replace("_", " ")
+                actions.append(f"Spotify library: {lib_act}")
             elif tool_name == "whatsapp_get_last_interaction":
                 contact = str(tool_args.get("contact", "contact")).strip()
                 actions.append(f"Read {contact.title()}'s reply on WhatsApp")

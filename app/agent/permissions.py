@@ -22,7 +22,7 @@ INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
     "vision": ["inspect_screen", "capture_screenshot"],
     "volume": ["system_volume"],
     "display": ["screen_brightness"],
-    "spotify": ["spotify_control"],
+    "spotify": ["spotify_control", "spotify_get_current_track", "spotify_library"],
     "stunts": ["robot_stunt"],
     "memory": ["save_user_memory"],
     "workstation": ["lock_workstation", "system_power"],
@@ -39,6 +39,9 @@ ACTION_TOOL_MAP: dict[str, str | list[str]] = {
     ],
     "whatsapp.contacts": ["whatsapp_search_contacts", "whatsapp_save_contact"],
     "spotify.control": "spotify_control",
+    "spotify.playback": "spotify_control",
+    "spotify.search": ["spotify_control", "spotify_library"],
+    "spotify.vol": "spotify_control",
     "system.volume": "system_volume",
     "system.display": "screen_brightness",
     "system.power": "system_power",
@@ -66,6 +69,8 @@ DEFAULT_PERMISSIONS: dict[str, Any] = {
         "inspect_screen": True,
         "capture_screenshot": True,
         "spotify_control": True,
+        "spotify_get_current_track": True,
+        "spotify_library": True,
         "whatsapp_send_message": True,
         "whatsapp_get_last_interaction": True,
         "whatsapp_search_contacts": True,
@@ -147,11 +152,15 @@ def update_permissions(updates: dict[str, Any]) -> dict[str, Any]:
 
             if item_type == "app":
                 current["apps"][item_id] = enabled
-                # If Spotify app is disabled, also disable spotify_control
+                # If Spotify app is disabled, also disable Spotify tools
                 if item_id == "spotify" and not enabled:
                     current["skills"]["spotify_control"] = False
+                    current["skills"]["spotify_get_current_track"] = False
+                    current["skills"]["spotify_library"] = False
                 elif item_id == "spotify" and enabled:
                     current["skills"]["spotify_control"] = True
+                    current["skills"]["spotify_get_current_track"] = True
+                    current["skills"]["spotify_library"] = True
             elif item_type == "skill":
                 # Map skill to tool names
                 tools = INTEGRATION_TOOL_MAP.get(item_id, [item_id])

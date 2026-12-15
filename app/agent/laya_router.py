@@ -145,6 +145,10 @@ ACTION_PATTERNS = [
     r"\b(?:check\s+whatsapp|whatsapp\s+message)\b",
     # Media & system controls (avoid bare 'spotify' in conversational context)
     r"\b(?:play|pause|resume|skip|mute|unmute)\b",
+    r"\b(?:next\s+(?:song|track)|previous\s+(?:song|track)|what\s+song\s+is\s+playing|currently\s+playing\s+on\s+spotify)\b",
+    r"\b(?:what(?:'s|\s+is)|which)\s+(?:the\s+)?(?:current\s+)?(?:song|track|music)\s+(?:is\s+)?(?:playing|running|on)(?:\s+on\s+spotify)?\b",
+    r"\b(?:current(?:ly)?\s+(?:playing|running)\s+(?:song|track|music)|music\s+(?:playing|running)\s+on\s+spotify)\b",
+    r"\b(?:my\s+)?(?:spotify\s+)?(?:playlists?|liked\s+songs|top\s+tracks|recently\s+played)\b|\blike\s+this\s+(?:song|track)\b|\badd\s+(?:this\s+|current\s+)?(?:song|track)\s+to\b",
     r"\b(?:spotify|volume|brightness|sound|audio)\s+(?:up|down|to|\d+|track|song|playlist|music|percent|higher|lower|a\s+bit|thoda|thodi)",
     r"\b(?:turn\s+(?:up|down)|set\s+(?:volume|brightness)|mute\s+(?:sound|system|volume)|silence\s+(?:the\s+)?(?:master\s+)?volume|restore\s+(?:sound|audio|volume))",
     r"\b(?:increase|decrease|lower|raise)\s+(?:the\s+)?(?:volume|sound|audio|brightness)\b",
