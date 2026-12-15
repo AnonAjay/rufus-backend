@@ -8,6 +8,7 @@ from ctypes import wintypes
 import logging
 from pathlib import Path
 
+from app.productivity.planner_store import pop_due_reminders
 from app.productivity.store import get_timer_state, record_app_usage_tick
 
 logger = logging.getLogger(__name__)
@@ -108,9 +109,10 @@ def get_foreground_app_info() -> tuple[str, str, str, str] | None:
 
 
 async def focus_usage_loop(interval_seconds: float = 5.0) -> None:
-    """Reconcile timer completion and accumulate active app usage while timer is running."""
+    """Reconcile timer completion, due reminders, and accumulate active app usage while timer runs."""
     while True:
         try:
+            pop_due_reminders()
             state = get_timer_state()
             if state.get("mode") == "running":
                 info = get_foreground_app_info()

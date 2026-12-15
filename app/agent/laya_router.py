@@ -159,9 +159,13 @@ ACTION_PATTERNS = [
     r"\b(?:inspect|take\s+a\s+screenshot|capture\s+(?:the\s+)?screen|what'?s\s+on\s+(?:my\s+)?screen|look\s+at\s+(?:my\s+)?screen|read\s+(?:the\s+)?(?:screen|monitor|display|terminal))\b",
     # Physical stunts / Robot movements
     r"\b(?:sit|stand|wag|backflip|dance|walk|bark|stunt|move)\b",
-    # Productivity & Timers
+    # Productivity, Timers & Tasks
     r"\b(?:set|start|pause|resume|stop|cancel|reset|check|add\s+\d+\s+(?:min|mins|minutes|sec|secs|seconds)(?:\s+to)?)\b.*?\b(?:timer|pomodoro|countdown)\b",
     r"\b(?:how\s+much\s+time\s+(?:is\s+)?left|timer\s+status|focus\s+mode|pomodoro)\b",
+    r"\b(?:remind\s+me(?:\s+to)?|add\s+(?:a\s+)?(?:task|reminder|todo)|create\s+(?:a\s+)?(?:task|reminder)|mark\s+.*?\s+(?:done|complete|completed)|complete\s+(?:the\s+)?task|delete\s+(?:the\s+)?(?:task|reminder))\b",
+    r"\b(?:show|list|check|what\s+are)\s+(?:my\s+)?(?:tasks?|reminders?|todos?|to-dos?|overdue\s+tasks?)\b",
+    r"\b(?:schedule|add|book|create|update|move|reschedule|delete|cancel)\s+(?:a\s+|an\s+|the\s+)?(?:meeting|event|appointment|calendar)\b",
+    r"\b(?:what(?:'s|\s+is)\s+on\s+my\s+(?:calendar|schedule|agenda)|check\s+(?:my\s+)?calendar|am\s+i\s+free|my\s+schedule\s+(?:today|tomorrow|this\s+week))\b",
     # System locks & power actions (shutdown / restart / sleep)
     r"\b(?:lock\s+(?:my\s+)?(?:pc|computer|laptop|workstation|screen))\b",
     r"\b(?:shut\s*down|shutdown|restart|reboot|hibernate|power\s+off)\b",

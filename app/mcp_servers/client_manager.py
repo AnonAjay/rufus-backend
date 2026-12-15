@@ -63,6 +63,22 @@ DEFAULT_MCP_SERVERS: list[McpServerConfig] = [
         namespace_prefix=False,
         call_timeout_seconds=15.0,
     ),
+    McpServerConfig(
+        name="tasks_reminders",
+        module="app.mcp_servers.tasks_reminders.server",
+        cwd=BACKEND_DIR,
+        enabled=True,
+        namespace_prefix=False,
+        call_timeout_seconds=15.0,
+    ),
+    McpServerConfig(
+        name="calendar",
+        module="app.mcp_servers.calendar.server",
+        cwd=BACKEND_DIR,
+        enabled=True,
+        namespace_prefix=False,
+        call_timeout_seconds=15.0,
+    ),
 ]
 
 

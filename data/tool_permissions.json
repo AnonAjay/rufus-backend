@@ -22,6 +22,10 @@
     "spotify_library": true,
     "timer_control": true,
     "timer_status": true,
+    "task_manage": true,
+    "task_list": true,
+    "calendar_manage": true,
+    "calendar_list": true,
     "whatsapp_send_message": true,
     "whatsapp_get_last_interaction": true,
     "whatsapp_search_contacts": true,
@@ -38,6 +42,10 @@
     "skill-display": true,
     "skill-vision": true,
     "skill-research": true,
-    "skill-focus": true
+    "skill-focus": true,
+    "skill-timer": true,
+    "skill-tasks": true,
+    "skill-calendar": true,
+    "skill-workstation": true
   }
 }
