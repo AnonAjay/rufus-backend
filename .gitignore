@@ -25,5 +25,25 @@ data_e2e_backup*/
 data_temp*/
 
 piper_voices/
+models/
 *.onnx
 *.onnx.json
+*.db-wal
+*.db-shm
+*.db-journal
+whatsapp-bridge/store/
+whatsapp-bridge/*.exe
+
+# Security: never leak personal DBs, contacts, screenshots, logs, or credentials
+data/*.db*
+data/*.sqlite*
+data/*.vcf
+data/contacts.json
+*.vcf
+tmp_cache/
+tmp_pytest/
+logs/
+*firebase*adminsdk*.json
+*credentials*.json
+*.pem
+*.key
