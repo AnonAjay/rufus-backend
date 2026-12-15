@@ -32,6 +32,7 @@ def test_real_mcp_client_session_stdio_workstation_server(monkeypatch):
                 "screen_brightness",
                 "inspect_screen",
                 "lock_workstation",
+                "system_power",
             }
             assert expected.issubset(set(status_info["tools"]))
             # Must NOT get prefixed with workstation_
@@ -41,9 +42,12 @@ def test_real_mcp_client_session_stdio_workstation_server(monkeypatch):
             live_ws = {t["name"]: t for t in mgr.get_discovered_definitions() if t["name"] in expected}
             assert static_ws == live_ws
 
-            # Test live stdio RPC roundtrip for safe unconfirmed lock_workstation call
+            # Test live stdio RPC roundtrip for safe unconfirmed lock_workstation & system_power calls
             res = await agent_tools.execute_tool_async("lock_workstation", {"confirm": False})
             assert "Confirmation parameter required" in res
+
+            pwr_res = await agent_tools.execute_tool_async("system_power", {"action": "shutdown", "confirm": False})
+            assert "Confirmation parameter required" in pwr_res
 
             # Benchmark contract: monkeypatched TOOL_REGISTRY overrides stdio MCP
             monkeypatch.setitem(

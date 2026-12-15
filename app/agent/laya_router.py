@@ -106,7 +106,8 @@ DECISION_QUESTIONS = {
             "action": (
                 "Requests to open or close desktop applications, launch software, send a WhatsApp message, "
                 "check recent WhatsApp chats, messages, or replies, control Spotify or system volume, "
-                "inspect the computer screen with vision, or trigger robot motor stunts."
+                "lock, shut down, restart, or sleep the computer, inspect the computer screen with vision, "
+                "or trigger robot motor stunts."
             ),
         },
     },
@@ -156,8 +157,10 @@ ACTION_PATTERNS = [
     r"\b(?:sit|stand|wag|backflip|dance|walk|bark|stunt|move)\b",
     # Productivity & Timers
     r"\b(?:set\s+(?:a\s+)?timer|start\s+(?:a\s+)?timer|focus\s+mode|pomodoro)\b",
-    # System locks
-    r"\b(?:lock\s+(?:my\s+)?(?:pc|computer|workstation|screen))\b",
+    # System locks & power actions (shutdown / restart / sleep)
+    r"\b(?:lock\s+(?:my\s+)?(?:pc|computer|laptop|workstation|screen))\b",
+    r"\b(?:shut\s*down|shutdown|restart|reboot|hibernate|power\s+off)\b",
+    r"\b(?:put\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|system)\s+to\s+sleep|sleep\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|system))\b",
     # Hinglish operational commands
     r"\b(?:aawaz|sound)\s+(?:thodi\s+)?(?:kam|badha|badhao|chup|dheemi)\b",
     r"\b(?:gaane\s+ki\s+aawaz|speaker\s+ki\s+aawaz)\b.*?\b(?:kam|badha|badhao|dheemi)\b",
@@ -342,10 +345,11 @@ def classify_intent(text: str) -> ClassificationResult:
                 # Demote uncalibrated false-actions (e.g. "Hi Rufus!", "Tell me a joke") to speech.
                 if action_choice == "action" and not has_action_verb:
                     logger.info("Laya predicted action without operational verb/target; Tier 2 demoting to speech path.")
+                    speech_score = float(scores.get("speech", max(0.0, 1.0 - action_prob))) if isinstance(action_dec, dict) else action_confidence
                     return {
                         "action_type": "speech",
                         "persona_intent": "companion",
-                        "confidence": max(0.88, 1.0 - action_prob),
+                        "confidence": round(speech_score, 4),
                         "source": "tier2_action_intent_gate",
                         "reason": "Utterance lacks verified operational verb or target entity",
                     }

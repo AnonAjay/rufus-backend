@@ -183,6 +183,7 @@ class AgentState(TypedDict):
     tool_calls: list[dict]
     messages: list[dict]
     skip_respond: NotRequired[bool]
+    authorization: NotRequired[dict[str, Any] | None]
 
 
 async def router_node(state: AgentState) -> AgentState:
@@ -371,9 +372,17 @@ def scope_tools_for_query(
     def _get_name(t: dict) -> str:
         return t.get("name") or t.get("function", {}).get("name") or ""
 
-    # 1. System controls (volume, sound, mute, brightness, workstation lock)
-    if any(k in q for k in ["volume", "sound", "aawaz", "mute", "unmute", "audio", "brightness", "lock workstation", "lock screen", "lock pc", "lock computer"]):
-        allowed = {"system_volume", "screen_brightness", "lock_workstation"}
+    # 1. System controls (volume, sound, mute, brightness, workstation lock & power)
+    if any(
+        k in q
+        for k in [
+            "volume", "sound", "aawaz", "mute", "unmute", "audio", "brightness",
+            "lock workstation", "lock screen", "lock pc", "lock computer",
+            "shut down", "shutdown", "restart", "reboot", "hibernate", "power off",
+            "to sleep", "sleep my", "sleep the laptop", "sleep the pc",
+        ]
+    ):
+        allowed = {"system_volume", "screen_brightness", "lock_workstation", "system_power"}
         scoped = [t for t in active_tools if _get_name(t) in allowed]
         if scoped:
             return scoped
@@ -509,6 +518,7 @@ MUTATION_TOOLS = {
     "system_volume",
     "screen_brightness",
     "lock_workstation",
+    "system_power",
     "save_user_memory",
     "whatsapp_send_message",
     "whatsapp_save_contact",
@@ -619,7 +629,7 @@ def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> t
     return cleaned_args, None
 
 
-CONFIRMATION_REQUIRED_TOOLS = {"whatsapp_send_message", "lock_workstation"}
+CONFIRMATION_REQUIRED_TOOLS = {"whatsapp_send_message", "lock_workstation", "system_power"}
 
 _CANCEL_WORDS = {
     "no", "nope", "nah", "cancel", "stop", "abort",
@@ -739,20 +749,77 @@ def _format_whatsapp_success_or_error(
     return f"Clarification needed for WhatsApp to {recipient_label.title()}", tool_result
 
 
+def build_authorization_payload(
+    session_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    candidates: list[dict[str, Any]] | None = None,
+    expires_in_seconds: int = 300,
+) -> dict[str, Any]:
+    """Build deterministic HITL approval metadata for frontend SecurityApprovalBox."""
+    ttl = max(1, int(expires_in_seconds or 300))
+    if tool_name == "whatsapp_send_message":
+        chosen = candidates[0] if candidates else {}
+        name = str(chosen.get("name") or arguments.get("recipient") or "contact").strip()
+        phone = str(chosen.get("phone") or "").strip()
+        target_label = f"{name} ({phone})" if phone and phone != name else name
+        msg_text = str(arguments.get("message", "")).strip()
+        return {
+            "id": f"{session_id}:{tool_name}",
+            "task": f"Send WhatsApp to {target_label}: '{msg_text}'",
+            "risk": f"Dispatches an external WhatsApp message to {target_label}.",
+            "status": "pending",
+            "initialExpiresInSeconds": ttl,
+            "toolName": tool_name,
+            "editableText": msg_text,
+        }
+    if tool_name == "lock_workstation":
+        return {
+            "id": f"{session_id}:{tool_name}",
+            "task": "Lock Windows Workstation",
+            "risk": "Immediately locks your active desktop session.",
+            "status": "pending",
+            "initialExpiresInSeconds": ttl,
+            "toolName": tool_name,
+        }
+    if tool_name == "system_power":
+        power_action = str(arguments.get("action", "shutdown")).strip().lower()
+        return {
+            "id": f"{session_id}:{tool_name}",
+            "task": f"Windows Power Action: {power_action.title()}",
+            "risk": f"Will {power_action} your PC — unsaved work may be lost.",
+            "status": "pending",
+            "initialExpiresInSeconds": ttl,
+            "toolName": tool_name,
+        }
+    clean_name = tool_name.replace("_", " ").title()
+    return {
+        "id": f"{session_id}:{tool_name}",
+        "task": f"Execute {clean_name}",
+        "risk": f"Authorizes high-impact tool execution: {clean_name}.",
+        "status": "pending",
+        "initialExpiresInSeconds": ttl,
+        "toolName": tool_name,
+    }
+
+
 def _prepare_whatsapp_gate(
     session_id: str,
     tool_args: dict[str, Any],
     is_confirmed: bool,
-) -> tuple[bool, str, str]:
+) -> tuple[bool, str, str, dict[str, Any] | None]:
     """
     Resolve contact candidates BEFORE prompting confirmation so unknown or ambiguous contacts
     never trigger premature yes/no confirmation prompts.
-    Returns: (should_execute_now, action_label, prompt_reply_if_halted)
+    Returns: (should_execute_now, action_label, prompt_reply_if_halted, authorization_payload)
     """
     recipient = str(tool_args.get("recipient", "")).strip()
     message = str(tool_args.get("message", "")).strip()
-    if not message or not recipient or recipient in {"+1234567890", "1234567890", "+1234567", "1234567"}:
-        return True, "", ""
+    if not message or not recipient or recipient in {
+        "+1234567890", "1234567890", "+1234567", "1234567",
+        "+919876543210", "9876543210", "+919976543210", "9976543210",
+    }:
+        return True, "", "", None
 
     from app.mcp_servers.whatsapp.contacts import resolve_contact_candidates
     res = resolve_contact_candidates(recipient)
@@ -761,7 +828,7 @@ def _prepare_whatsapp_gate(
 
     if match_type == "none":
         # Let execute_tool return the missing-contact prompt cleanly (no confirmation needed)
-        return True, "", ""
+        return True, "", "", None
 
     if match_type == "multiple":
         options = "\n".join(f"{i}. {c['name']} ({c['phone']})" for i, c in enumerate(candidates, start=1))
@@ -776,7 +843,7 @@ def _prepare_whatsapp_gate(
             f"Multiple contacts match '{recipient}':\n{options}\n"
             "Which one should I message? (Reply with a number, full name, or last phone digits.)"
         )
-        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt
+        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt, None
 
     chosen = candidates[0]
     if match_type == "fuzzy" and len(candidates) > 1:
@@ -789,12 +856,12 @@ def _prepare_whatsapp_gate(
             candidates=candidates,
         )
         prompt = f"I couldn't find an exact match for '{recipient}'. Did you mean one of these contacts?\n{options}"
-        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt
+        return False, f"Clarification needed for WhatsApp to {recipient.title()}", prompt, None
 
     if is_confirmed:
         # Caller already confirmed directly in this turn (e.g. direct unit test)
         tool_args["recipient"] = chosen["phone"]
-        return True, "", ""
+        return True, "", "", None
 
     resolved_args = {"recipient": chosen["phone"], "message": message}
     hybrid_memory.save_pending_action(
@@ -804,17 +871,18 @@ def _prepare_whatsapp_gate(
         stage="awaiting_confirmation",
         candidates=[chosen],
     )
+    auth_payload = build_authorization_payload(
+        session_id=session_id,
+        tool_name="whatsapp_send_message",
+        arguments=resolved_args,
+        candidates=[chosen],
+        expires_in_seconds=300,
+    )
     if match_type == "fuzzy":
-        prompt = (
-            f"Did you mean {chosen['name']} ({chosen['phone']})? "
-            f"Confirm yes or no to send: '{message}'."
-        )
+        prompt = f"Did you mean {chosen['name']} ({chosen['phone']})? Confirm below to send: '{message}'."
     else:
-        prompt = (
-            f"Are you sure you want me to send this WhatsApp message to {chosen['name']} ({chosen['phone']}): "
-            f"'{message}'? Please confirm with yes or no."
-        )
-    return False, "Awaiting confirmation for Whatsapp Send Message", prompt
+        prompt = f"Ready to send WhatsApp message to {chosen['name']} ({chosen['phone']}). Please authorize below."
+    return False, "Awaiting confirmation for Whatsapp Send Message", prompt, auth_payload
 
 
 async def _dispatch_tool(name: str, arguments: dict[str, Any]) -> str:
@@ -830,6 +898,7 @@ async def tools_node(state: AgentState) -> AgentState:
     actions = list(state.get("actions", []))
     current_messages = list(state.get("messages", []))
     mutation_replies: list[str] = []
+    pending_auth: dict[str, Any] | None = None
     has_observation_tool = False
 
     session_id = state["session_id"]
@@ -854,27 +923,40 @@ async def tools_node(state: AgentState) -> AgentState:
 
             user_text = state.get("message", "").strip()
             is_confirmed = (
-                ("confirm" in last_assistant_msg or "sure you want" in last_assistant_msg)
+                ("confirm" in last_assistant_msg or "sure you want" in last_assistant_msg or "authorize" in last_assistant_msg)
                 and _is_confirm_reply(user_text)
             )
 
             if tool_name == "whatsapp_send_message":
-                should_run, act_label, halt_prompt = _prepare_whatsapp_gate(session_id, tool_args, is_confirmed)
+                should_run, act_label, halt_prompt, auth_payload = _prepare_whatsapp_gate(
+                    session_id, tool_args, is_confirmed
+                )
                 if not should_run:
                     actions.append(act_label)
                     mutation_replies.append(halt_prompt)
+                    if auth_payload is not None:
+                        pending_auth = auth_payload
                     continue
             elif not is_confirmed:
                 clean_name = tool_name.replace("_", " ").title()
                 if tool_name == "lock_workstation":
-                    prompt_msg = "Are you sure you want me to lock your workstation? Please confirm with yes or no."
+                    prompt_msg = "Ready to lock your workstation. Please authorize below."
+                elif tool_name == "system_power":
+                    p_act = str(tool_args.get("action", "shutdown")).strip().lower()
+                    prompt_msg = f"Ready to {p_act} your PC. Please authorize below."
                 else:
-                    prompt_msg = f"Are you sure you want me to execute {clean_name}? Please confirm with yes or no."
+                    prompt_msg = f"Ready to execute {clean_name}. Please authorize below."
                 hybrid_memory.save_pending_action(
                     session_id=session_id,
                     tool_name=tool_name,
                     arguments=tool_args,
                     stage="awaiting_confirmation",
+                )
+                pending_auth = build_authorization_payload(
+                    session_id=session_id,
+                    tool_name=tool_name,
+                    arguments=tool_args,
+                    expires_in_seconds=300,
                 )
                 actions.append(f"Awaiting confirmation for {clean_name}")
                 mutation_replies.append(prompt_msg)
@@ -948,6 +1030,10 @@ async def tools_node(state: AgentState) -> AgentState:
         elif tool_name == "lock_workstation":
             actions.append("Locked Windows desktop")
             mutation_replies.append("I've locked your workstation.")
+        elif tool_name == "system_power":
+            p_act = str(tool_args.get("action", "power")).strip().lower()
+            actions.append(f"Executed system power: {p_act}")
+            mutation_replies.append(tool_result)
         elif tool_name == "whatsapp_send_message":
             recipient = str(tool_args.get("recipient", "contact")).strip()
             act_log, reply_msg = _format_whatsapp_success_or_error(recipient, tool_result)
@@ -1056,6 +1142,7 @@ async def tools_node(state: AgentState) -> AgentState:
             "actions": actions,
             "messages": current_messages,
             "skip_respond": True,
+            "authorization": pending_auth,
         }
 
     return {
@@ -1219,10 +1306,139 @@ async def _auto_extract_memory_background(user_msg: str, assistant_reply: str) -
         logger.debug("Background memory extraction skipped: %s", exc)
 
 
+async def _execute_cancel_pending(
+    session_id: str,
+    pending: dict[str, Any],
+    message: str,
+    persona: str,
+) -> AgentState:
+    tool_name = pending["tool_name"]
+    hybrid_memory.clear_pending_action(session_id)
+    reply = "Cancelled. I won't proceed with that action."
+    actions = [f"Cancelled {tool_name.replace('_', ' ').title()}"]
+    _persist_turn_memory(
+        session_id=session_id,
+        user_text=f"{message} (cancelled pending {tool_name})",
+        assistant_reply=reply,
+        actions=actions,
+        model_used="pending_action_gate",
+        confidence=1.0,
+    )
+    return {
+        "session_id": session_id,
+        "message": message,
+        "persona": persona,
+        "reply": reply,
+        "model_used": "pending_action_gate",
+        "action_type": "action",
+        "confidence": 1.0,
+        "actions": actions,
+        "tool_calls": [],
+        "messages": [],
+        "authorization": None,
+    }
+
+
+async def _execute_confirmed_pending(
+    session_id: str,
+    pending: dict[str, Any],
+    message: str,
+    persona: str,
+    edited_text: str | None = None,
+) -> AgentState:
+    tool_name = pending["tool_name"]
+    args = dict(pending["arguments"])
+    candidates = pending.get("candidates", [])
+    if edited_text is not None and edited_text.strip() and tool_name == "whatsapp_send_message":
+        args["message"] = edited_text.strip()
+
+    hybrid_memory.clear_pending_action(session_id)
+    tool_result = await _dispatch_tool(tool_name, args)
+
+    if tool_name == "whatsapp_send_message":
+        disp_name = candidates[0]["name"] if candidates else str(args.get("recipient", "contact"))
+        act_log, reply = _format_whatsapp_success_or_error(disp_name, tool_result)
+    elif tool_name == "lock_workstation":
+        if tool_result.startswith("Blocked:"):
+            act_log = "Blocked: Lock Workstation"
+            reply = tool_result.replace("Blocked:", "").strip()
+        else:
+            act_log = "Locked Windows desktop"
+            reply = "I've locked your workstation."
+        disp_name = "workstation"
+    else:
+        clean_name = tool_name.replace("_", " ").title()
+        act_log = f"Executed {clean_name}"
+        reply = tool_result
+        disp_name = clean_name
+
+    actions = [act_log]
+    _persist_turn_memory(
+        session_id=session_id,
+        user_text=f"{message} (confirmed {tool_name} -> {disp_name})",
+        assistant_reply=reply,
+        actions=actions,
+        model_used="pending_action_gate",
+        confidence=1.0,
+    )
+    return {
+        "session_id": session_id,
+        "message": message,
+        "persona": persona,
+        "reply": reply,
+        "model_used": "pending_action_gate",
+        "action_type": "action",
+        "confidence": 1.0,
+        "actions": actions,
+        "tool_calls": [],
+        "messages": [],
+        "authorization": None,
+    }
+
+
+async def resolve_pending_approval(
+    session_id: str,
+    decision: str,
+    edited_text: str | None = None,
+    persona: str = "companion",
+) -> AgentState:
+    """Resolve an active pending action explicitly via UI SecurityApprovalBox decision."""
+    pending = hybrid_memory.get_pending_action(session_id)
+    if not pending:
+        return {
+            "session_id": session_id,
+            "message": decision,
+            "persona": persona,
+            "reply": "That authorization request has already expired or been resolved.",
+            "model_used": "pending_action_gate",
+            "action_type": "action",
+            "confidence": 1.0,
+            "actions": [],
+            "tool_calls": [],
+            "messages": [],
+            "authorization": None,
+        }
+
+    if decision == "approved":
+        return await _execute_confirmed_pending(
+            session_id=session_id,
+            pending=pending,
+            message="Approved via authorization prompt",
+            persona=persona,
+            edited_text=edited_text,
+        )
+    return await _execute_cancel_pending(
+        session_id=session_id,
+        pending=pending,
+        message="Denied via authorization prompt",
+        persona=persona,
+    )
+
+
 async def _handle_pending_action(session_id: str, message: str, persona: str) -> AgentState | None:
     """
     Resolve active multi-turn confirmation or contact-selection replies deterministically
-    BEFORE Laya runs, preventing 'Yes'/'1'/'Ansh 210' from falling into chat_node.
+    BEFORE Laya runs, preventing 'Yes'/'1'/'Ansh 855' from falling into chat_node.
     Returns None if no active pending action applies (stale pending actions are cleared).
     """
     pending = hybrid_memory.get_pending_action(session_id)
@@ -1235,29 +1451,7 @@ async def _handle_pending_action(session_id: str, message: str, persona: str) ->
     candidates = pending.get("candidates", [])
 
     if _is_cancel_reply(message):
-        hybrid_memory.clear_pending_action(session_id)
-        reply = "Cancelled. I won't proceed with that action."
-        actions = [f"Cancelled {tool_name.replace('_', ' ').title()}"]
-        _persist_turn_memory(
-            session_id=session_id,
-            user_text=f"{message} (cancelled pending {tool_name})",
-            assistant_reply=reply,
-            actions=actions,
-            model_used="pending_action_gate",
-            confidence=1.0,
-        )
-        return {
-            "session_id": session_id,
-            "message": message,
-            "persona": persona,
-            "reply": reply,
-            "model_used": "pending_action_gate",
-            "action_type": "action",
-            "confidence": 1.0,
-            "actions": actions,
-            "tool_calls": [],
-            "messages": [],
-        }
+        return await _execute_cancel_pending(session_id, pending, message, persona)
 
     if stage == "awaiting_selection":
         chosen = _resolve_selection_reply(message, candidates)
@@ -1275,10 +1469,14 @@ async def _handle_pending_action(session_id: str, message: str, persona: str) ->
             stage="awaiting_confirmation",
             candidates=[chosen],
         )
-        reply = (
-            f"Got it — {chosen['name']} ({chosen['phone']}). "
-            f"Are you sure you want me to send: '{msg_body}'? Please confirm with yes or no."
+        auth_payload = build_authorization_payload(
+            session_id=session_id,
+            tool_name=tool_name,
+            arguments=updated_args,
+            candidates=[chosen],
+            expires_in_seconds=300,
         )
+        reply = f"Got it — {chosen['name']} ({chosen['phone']}). Ready to send: '{msg_body}'. Please authorize below."
         actions = [f"Selected {chosen['name']} for WhatsApp"]
         _persist_turn_memory(
             session_id=session_id,
@@ -1299,50 +1497,11 @@ async def _handle_pending_action(session_id: str, message: str, persona: str) ->
             "actions": actions,
             "tool_calls": [],
             "messages": [],
+            "authorization": auth_payload,
         }
 
     if stage == "awaiting_confirmation" and _is_confirm_reply(message):
-        hybrid_memory.clear_pending_action(session_id)
-        tool_result = await _dispatch_tool(tool_name, args)
-
-        if tool_name == "whatsapp_send_message":
-            disp_name = candidates[0]["name"] if candidates else str(args.get("recipient", "contact"))
-            act_log, reply = _format_whatsapp_success_or_error(disp_name, tool_result)
-        elif tool_name == "lock_workstation":
-            if tool_result.startswith("Blocked:"):
-                act_log = "Blocked: Lock Workstation"
-                reply = tool_result.replace("Blocked:", "").strip()
-            else:
-                act_log = "Locked Windows desktop"
-                reply = "I've locked your workstation."
-            disp_name = "workstation"
-        else:
-            clean_name = tool_name.replace("_", " ").title()
-            act_log = f"Executed {clean_name}"
-            reply = tool_result
-            disp_name = clean_name
-
-        actions = [act_log]
-        _persist_turn_memory(
-            session_id=session_id,
-            user_text=f"{message} (confirmed {tool_name} -> {disp_name})",
-            assistant_reply=reply,
-            actions=actions,
-            model_used="pending_action_gate",
-            confidence=1.0,
-        )
-        return {
-            "session_id": session_id,
-            "message": message,
-            "persona": persona,
-            "reply": reply,
-            "model_used": "pending_action_gate",
-            "action_type": "action",
-            "confidence": 1.0,
-            "actions": actions,
-            "tool_calls": [],
-            "messages": [],
-        }
+        return await _execute_confirmed_pending(session_id, pending, message, persona)
 
     # Unrelated follow-up while waiting for confirmation -> clear stale state and proceed normally
     hybrid_memory.clear_pending_action(session_id)

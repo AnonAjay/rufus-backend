@@ -390,3 +390,29 @@ def lock_workstation(confirm: bool = False) -> str:
         return "LockWorkStation call failed."
     except Exception as exc:
         return f"Failed to lock workstation: {exc}"
+
+
+def system_power(action: str, confirm: bool = False) -> str:
+    """Shut down, restart, sleep, or hibernate the Windows workstation (confirmation required)."""
+    act = (action or "").strip().lower()
+    if act not in {"shutdown", "restart", "sleep", "hibernate"}:
+        return f"Unknown power action '{action}'. Valid actions: shutdown, restart, sleep, hibernate."
+    if not confirm:
+        return f"Power action '{act}' was not executed. Confirmation parameter required."
+
+    try:
+        if act == "shutdown":
+            subprocess.Popen(["shutdown", "/s", "/t", "5"], shell=False)
+            return "Scheduled Windows shutdown in 5 seconds."
+        if act == "restart":
+            subprocess.Popen(["shutdown", "/r", "/t", "5"], shell=False)
+            return "Scheduled Windows restart in 5 seconds."
+        if act == "hibernate":
+            subprocess.Popen(["shutdown", "/h"], shell=False)
+            return "Hibernating Windows workstation."
+        if act == "sleep":
+            ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
+            return "Putting Windows workstation to sleep."
+    except Exception as exc:
+        return f"Failed to execute system power action '{act}': {exc}"
+    return f"Failed to execute system power action '{act}'."

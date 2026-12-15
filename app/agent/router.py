@@ -31,6 +31,7 @@ class ChatResponse(BaseModel):
     action_type: str = "speech"
     confidence: float = 0.95
     actions: list[str] = Field(default_factory=list)
+    authorization: dict[str, Any] | None = None
 
 
 class VoiceResponse(BaseModel):
@@ -42,6 +43,14 @@ class VoiceResponse(BaseModel):
     action_type: str = "speech"
     confidence: float = 0.95
     actions: list[str] = Field(default_factory=list)
+    authorization: dict[str, Any] | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    session_id: str = Field(..., min_length=1)
+    decision: str = Field(..., pattern="^(approved|denied)$")
+    edited_text: str | None = None
+    persona: str = Field(default="companion")
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -61,6 +70,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
         action_type=result.get("action_type", "speech"),
         confidence=float(result.get("confidence", 0.95)),
         actions=result.get("actions", []),
+        authorization=result.get("authorization"),
     )
 
 
@@ -83,6 +93,7 @@ async def voice(
     actions: list[str] = []
     action_type = "speech"
     confidence = 0.95
+    authorization: dict[str, Any] | None = None
     if transcript:
         try:
             result = await run_agent(session_id, transcript, persona=persona)
@@ -91,6 +102,7 @@ async def voice(
             actions = result.get("actions", [])
             action_type = result.get("action_type", "speech")
             confidence = float(result.get("confidence", 0.95))
+            authorization = result.get("authorization")
         except LLMServiceUnavailableError as exc:
             detail = str(exc) if settings.debug else "Configured Ollama model unavailable"
             raise HTTPException(status_code=503, detail=detail) from exc
@@ -117,6 +129,29 @@ async def voice(
         action_type=action_type,
         confidence=confidence,
         actions=actions,
+        authorization=authorization,
+    )
+
+
+@router.post("/approvals/decide", response_model=ChatResponse)
+async def decide_pending_approval(request: ApprovalDecisionRequest) -> ChatResponse:
+    """Resolve an active HITL approval card directly from UI Approve/Deny/Edit actions."""
+    from app.agent.graph import resolve_pending_approval, sanitize_reply
+
+    result = await resolve_pending_approval(
+        session_id=request.session_id,
+        decision=request.decision,
+        edited_text=request.edited_text,
+        persona=request.persona,
+    )
+    cleaned_reply = sanitize_reply(result.get("reply", "")) or "Done."
+    return ChatResponse(
+        reply=cleaned_reply,
+        model_used=result.get("model_used") or "pending_action_gate",
+        action_type=result.get("action_type", "action"),
+        confidence=float(result.get("confidence", 1.0)),
+        actions=result.get("actions", []),
+        authorization=None,
     )
 
 
@@ -152,9 +187,23 @@ async def create_session(request: CreateSessionRequest | None = None):
 
 @router.get("/sessions/{session_id}/messages")
 async def get_session_messages(session_id: str):
-    """Retrieve all turns for a specific session (used when resuming chat)."""
+    """Retrieve all turns for a specific session and restore any still-active HITL authorization card."""
+    from app.agent.graph import build_authorization_payload
     from app.agent.hybrid_memory import hybrid_memory
+
     messages = hybrid_memory.get_session_messages(session_id)
+    pending = hybrid_memory.get_pending_action(session_id)
+    if pending and pending.get("stage") == "awaiting_confirmation" and messages:
+        for msg in reversed(messages):
+            if msg.get("sender") == "assistant":
+                msg["authorization"] = build_authorization_payload(
+                    session_id=session_id,
+                    tool_name=pending["tool_name"],
+                    arguments=pending["arguments"],
+                    candidates=pending.get("candidates"),
+                    expires_in_seconds=pending.get("remaining_seconds", 300),
+                )
+                break
     return {"session_id": session_id, "messages": messages}
 
 

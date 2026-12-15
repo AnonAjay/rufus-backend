@@ -595,12 +595,14 @@ class HybridMemoryManager:
                 expires_dt = datetime.fromisoformat(row["expires_at"])
                 if expires_dt.tzinfo is None:
                     expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-                if datetime.now(timezone.utc) > expires_dt:
+                now_dt = datetime.now(timezone.utc)
+                if now_dt > expires_dt:
                     with conn:
                         conn.execute("DELETE FROM pending_actions WHERE session_id = ?", (session_id,))
                     return None
+                remaining_seconds = max(1, int((expires_dt - now_dt).total_seconds()))
             except Exception:
-                pass
+                remaining_seconds = 300
 
             return {
                 "session_id": row["session_id"],
@@ -610,6 +612,7 @@ class HybridMemoryManager:
                 "candidates": json.loads(row["candidates_json"] or "[]"),
                 "expires_at": row["expires_at"],
                 "created_at": row["created_at"],
+                "remaining_seconds": remaining_seconds,
             }
         finally:
             conn.close()

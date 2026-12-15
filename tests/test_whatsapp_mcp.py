@@ -216,10 +216,12 @@ def test_multi_turn_disambiguation_and_yes_confirmation_flow(monkeypatch, tmp_pa
     assert "Multiple contacts match 'Ansh'" in turn1["reply"]
     assert launched == []
 
-    # Turn 2: User picks 'the first one' -> advances to final yes/no confirmation
+    # Turn 2: User picks 'the first one' -> emits structured authorization card
     turn2 = asyncio.run(agent_graph.run_agent(sid, "the first one"))
     assert "Ansh Mahajan (+917719597855)" in turn2["reply"]
-    assert "confirm with yes or no" in turn2["reply"].lower()
+    assert turn2.get("authorization") is not None
+    assert turn2["authorization"]["status"] == "pending"
+    assert turn2["authorization"]["initialExpiresInSeconds"] == 300
     assert launched == []
 
     # Turn 3: User replies 'Yes' -> executes deterministically without hitting Laya/LLM
@@ -686,3 +688,74 @@ def test_resolve_contact_falls_back_to_synced_1to1_chats_not_groups(monkeypatch,
     # Group chats must NEVER resolve as DM send recipients
     res_group = wa_contacts.resolve_contact_candidates("CSE-A_Cloud Computing")
     assert res_group["match_type"] == "none"
+
+
+def test_structured_authorization_session_reload_and_decide_endpoint(monkeypatch, tmp_path: Path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.agent import hybrid_memory as hm_mod
+    from app.agent.llm_router import CompletionResult
+    from app.agent.router import router as agent_router
+
+    _isolate_whatsapp_storage(monkeypatch, tmp_path)
+    monkeypatch.setattr(hm_mod, "DB_PATH", tmp_path / "rufus_memory.db")
+    hm_mod.init_hybrid_database()
+    wa_contacts.save_or_update_contact("Test", "+917719597855")
+
+    launched = []
+    monkeypatch.setattr(wa_tools.os, "startfile", lambda uri: launched.append(uri))
+    monkeypatch.setattr(wa_tools, "_schedule_auto_send", lambda delay_seconds=1.0: None)
+    monkeypatch.setattr(
+        agent_graph,
+        "classify_intent",
+        lambda text: {
+            "action_type": "action",
+            "persona_intent": "companion",
+            "confidence": 0.95,
+            "source": "mock",
+            "reason": "mock",
+        },
+    )
+
+    async def fake_completion(messages, tools=None):
+        return CompletionResult(
+            value="",
+            model_used="ollama/llama3.2:latest",
+            tool_calls=[{"name": "whatsapp_send_message", "arguments": {"recipient": "Test", "message": "Original draft"}}],
+        )
+
+    monkeypatch.setattr(agent_graph, "get_completion", fake_completion)
+
+    app = FastAPI()
+    app.include_router(agent_router)
+    client = TestClient(app)
+
+    sid = "test-hitl-session"
+    chat_resp = client.post("/agent/chat", json={"session_id": sid, "message": "Send whatsapp to Test saying Original draft"})
+    assert chat_resp.status_code == 200
+    body = chat_resp.json()
+    assert body["authorization"] is not None
+    assert body["authorization"]["status"] == "pending"
+    assert body["authorization"]["editableText"] == "Original draft"
+    assert body["authorization"]["initialExpiresInSeconds"] == 300
+    assert launched == []
+
+    # Switching away and reloading session restores live pending authorization card
+    reload_resp = client.get(f"/agent/sessions/{sid}/messages")
+    assert reload_resp.status_code == 200
+    reloaded_msgs = reload_resp.json()["messages"]
+    assert reloaded_msgs[-1]["authorization"]["status"] == "pending"
+    assert reloaded_msgs[-1]["authorization"]["initialExpiresInSeconds"] >= 290
+
+    # User edits draft inside SecurityApprovalBox and clicks Approve
+    decide_resp = client.post(
+        "/agent/approvals/decide",
+        json={"session_id": sid, "decision": "approved", "edited_text": "Edited hello"},
+    )
+    assert decide_resp.status_code == 200
+    assert "sent that message to Test" in decide_resp.json()["reply"]
+    assert launched == ["whatsapp://send?phone=917719597855&text=Edited%20hello"]
+
+    # After decision, reloading session must NOT show pending card anymore
+    after_reload = client.get(f"/agent/sessions/{sid}/messages").json()["messages"]
+    assert all("authorization" not in m for m in after_reload)

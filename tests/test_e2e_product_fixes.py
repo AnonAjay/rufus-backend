@@ -89,6 +89,7 @@ def test_action_and_hinglish_routed_to_action():
         "mute the volume",
         "launch calculator",
         "open notepad",
+        "can you shut down the laptop",
         "Search online for the current weather in Paris today",
         "Gaane ki aawaz thodi kam kar do",
         "Speaker ki aawaz thodi badha do",
@@ -141,5 +142,6 @@ def test_clean_chat_prompt_omits_tools():
 def test_confirmation_required_tools():
     assert "whatsapp_send_message" in CONFIRMATION_REQUIRED_TOOLS
     assert "lock_workstation" in CONFIRMATION_REQUIRED_TOOLS
+    assert "system_power" in CONFIRMATION_REQUIRED_TOOLS
     assert "system_volume" not in CONFIRMATION_REQUIRED_TOOLS
     assert "open_app" not in CONFIRMATION_REQUIRED_TOOLS

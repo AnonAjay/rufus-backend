@@ -13,6 +13,7 @@ from app.mcp_servers.workstation.tools import (
     open_app as _open_app,
     open_website as _open_website,
     screen_brightness as _screen_brightness,
+    system_power as _system_power,
     system_volume as _system_volume,
 )
 
@@ -109,6 +110,21 @@ def lock_workstation(
 ) -> str:
     """Locks the Windows workstation screen when the user explicitly requests to lock the PC."""
     return _lock_workstation(confirm=confirm)
+
+
+@mcp.tool()
+def system_power(
+    action: Annotated[
+        Literal["shutdown", "restart", "sleep", "hibernate"],
+        Field(description="Power action to perform on Windows"),
+    ],
+    confirm: Annotated[
+        bool,
+        Field(description="Must be set to true to execute system power action"),
+    ],
+) -> str:
+    """Shuts down, restarts, sleeps, or hibernates the Windows PC/laptop when requested."""
+    return _system_power(action=action, confirm=confirm)
 
 
 if __name__ == "__main__":

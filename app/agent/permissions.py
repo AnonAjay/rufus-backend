@@ -25,7 +25,7 @@ INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
     "spotify": ["spotify_control"],
     "stunts": ["robot_stunt"],
     "memory": ["save_user_memory"],
-    "workstation": ["lock_workstation"],
+    "workstation": ["lock_workstation", "system_power"],
 }
 
 # Granular action keys mapped to specific tool names
@@ -41,6 +41,7 @@ ACTION_TOOL_MAP: dict[str, str | list[str]] = {
     "spotify.control": "spotify_control",
     "system.volume": "system_volume",
     "system.display": "screen_brightness",
+    "system.power": "system_power",
     "system.vision": "inspect_screen",
     "research.web": "web_search",
     "robot.stunt": "robot_stunt",
@@ -75,6 +76,7 @@ DEFAULT_PERMISSIONS: dict[str, Any] = {
         "robot_stunt": True,
         "save_user_memory": True,
         "lock_workstation": True,
+        "system_power": True,
         "open_website": True,
     },
 }
