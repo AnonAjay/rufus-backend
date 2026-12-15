@@ -349,18 +349,23 @@ def _is_media_or_volume_followup(
     classification_source: str = "",
     laya_speech_score: float = 1.0,
 ) -> str | None:
-    """Detect Spotify/volume correction follow-ups using trusted recent_actions metadata only."""
+    """Detect domain follow-ups using trusted recent_actions metadata only."""
     if not recent_actions:
         return None
     joined = " ".join(recent_actions).lower()
     has_recent_spotify = "spotify" in joined
     has_recent_volume = "volume" in joined
-    if not (has_recent_spotify or has_recent_volume):
+    has_recent_task = "task" in joined
+    has_recent_calendar = "calendar" in joined
+    has_recent_timer = "timer" in joined
+    if not (has_recent_spotify or has_recent_volume or has_recent_task or has_recent_calendar or has_recent_timer):
         return None
 
     q = query.strip().lower()
     # Explicit percentage or number follow-up (e.g. "its 100%", "make it 80") after volume/spotify turn
-    if re.search(r"\b\d{1,3}\s*%", q) or re.fullmatch(r"(?:its|it's|make\s+it|to)?\s*\d{1,3}%?", q):
+    if (has_recent_spotify or has_recent_volume) and (
+        re.search(r"\b\d{1,3}\s*%", q) or re.fullmatch(r"(?:its|it's|make\s+it|to)?\s*\d{1,3}%?", q)
+    ):
         return "volume"
 
     spotify_correction_cues = (
@@ -371,9 +376,27 @@ def _is_media_or_volume_followup(
     if has_recent_spotify and any(cue in q for cue in spotify_correction_cues):
         return "spotify"
 
-    # If Laya strongly predicted action (>= 85%) and Tier 2 demoted it during an active Spotify/volume session
+    planner_correction_cues = (
+        "title", "name is", "call it", "due", "tomorrow", "today",
+        "minute", "minutes", "hour", "hours", "priority", "urgent",
+    )
+    if any(cue in q for cue in planner_correction_cues) or re.search(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", q):
+        if has_recent_task:
+            return "tasks"
+        if has_recent_calendar:
+            return "calendar"
+        if has_recent_timer:
+            return "timer"
+
+    # If Laya strongly predicted action (>= 85%) and Tier 2 demoted it during an active session domain
     if classification_source == "tier2_action_intent_gate" and laya_speech_score <= 0.15:
         if q not in {"yes", "no", "ok", "okay", "thanks", "thank you", "bye"}:
+            if has_recent_task:
+                return "tasks"
+            if has_recent_calendar:
+                return "calendar"
+            if has_recent_timer:
+                return "timer"
             return "spotify" if has_recent_spotify else "volume"
 
     return None
@@ -471,7 +494,7 @@ def scope_tools_for_query(
             return scoped
 
     # 4b. Focus & Timers (single active focus timer)
-    if any(
+    if followup_domain == "timer" or any(
         k in q
         for k in [
             "timer", "pomodoro", "countdown", "focus session", "stopwatch",
@@ -484,7 +507,7 @@ def scope_tools_for_query(
             return scoped
 
     # 4c. Tasks & Reminders
-    if any(
+    if followup_domain == "tasks" or any(
         k in q
         for k in [
             "task", "tasks", "todo", "to-do", "to do", "reminder", "reminders",
@@ -497,7 +520,7 @@ def scope_tools_for_query(
             return scoped
 
     # 4d. Calendar & Schedule
-    if any(
+    if followup_domain == "calendar" or any(
         k in q
         for k in [
             "calendar", "schedule", "meeting", "appointment", "event", "events",
@@ -675,6 +698,23 @@ def coerce_and_validate_tool_args(tool_name: str, raw_args: dict[str, Any]) -> t
     if tool_name == "system_volume":
         if "value" in normalized_raw and "level" not in normalized_raw:
             normalized_raw["level"] = normalized_raw.pop("value")
+    elif tool_name in {"task_manage", "calendar_manage"}:
+        for alias in ("title_or_id", "name", "task", "reminder", "event", "subject"):
+            if alias in normalized_raw and not normalized_raw.get("title"):
+                normalized_raw["title"] = normalized_raw.pop(alias)
+        if tool_name == "task_manage":
+            for alias in ("delay_minutes", "minutes", "remind_in_minutes"):
+                if alias in normalized_raw and "in_minutes" not in normalized_raw:
+                    normalized_raw["in_minutes"] = normalized_raw.pop(alias)
+            if "time" in normalized_raw and "due_time" not in normalized_raw:
+                normalized_raw["due_time"] = normalized_raw.pop("time")
+            if "date" in normalized_raw and "due_date" not in normalized_raw:
+                normalized_raw["due_date"] = normalized_raw.pop("date")
+        else:
+            if "date" in normalized_raw and "event_date" not in normalized_raw:
+                normalized_raw["event_date"] = normalized_raw.pop("date")
+            if "time" in normalized_raw and "start_time" not in normalized_raw:
+                normalized_raw["start_time"] = normalized_raw.pop("time")
 
     # Drop unknown keys and log them
     for k, v in normalized_raw.items():

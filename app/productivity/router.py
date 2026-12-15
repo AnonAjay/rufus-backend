@@ -13,6 +13,7 @@ from app.productivity.store import (
     reset_timer,
     resume_timer,
     set_timer_duration,
+    set_timer_label,
     set_timer_profile,
     start_timer,
 )
@@ -33,6 +34,10 @@ class AdjustTimerRequest(BaseModel):
 
 class ProfileRequest(BaseModel):
     profile: Literal["deep", "casual"]
+
+
+class LabelRequest(BaseModel):
+    label: str = Field(default="Focus Session", max_length=120)
 
 
 class CreatePresetRequest(BaseModel):
@@ -88,6 +93,12 @@ async def api_set_timer_duration(req: AdjustTimerRequest):
 @router.post("/profile")
 async def api_set_timer_profile(req: ProfileRequest):
     set_timer_profile(req.profile)
+    return get_full_productivity_snapshot()
+
+
+@router.post("/label")
+async def api_set_timer_label(req: LabelRequest):
+    set_timer_label(req.label)
     return get_full_productivity_snapshot()
 
 

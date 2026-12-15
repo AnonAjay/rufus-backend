@@ -150,3 +150,24 @@ def test_timer_mcp_tools_routing_and_stdio_discovery(monkeypatch, tmp_path: Path
             await mgr.close_all()
 
     asyncio.run(_run_timer_roundtrip())
+
+
+def test_clear_session_label_preserves_running_timer(monkeypatch, tmp_path: Path):
+    _isolate_productivity(monkeypatch, tmp_path)
+
+    app = FastAPI()
+    app.include_router(timers_router)
+    client = TestClient(app)
+
+    started = client.post("/timers/start", json={"duration_seconds": 900, "label": "Call Ansh Mahajan"}).json()
+    assert started["timer"]["mode"] == "running"
+    assert started["timer"]["label"] == "Call Ansh Mahajan"
+
+    cleared = client.post("/timers/label", json={"label": "Focus Session"}).json()
+    assert cleared["timer"]["mode"] == "running"
+    assert cleared["timer"]["label"] == "Focus Session"
+    assert cleared["timer"]["remaining_seconds"] > 890
+
+    fetched = client.get("/timers/state").json()
+    assert fetched["timer"]["label"] == "Focus Session"
+

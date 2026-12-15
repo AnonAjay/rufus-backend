@@ -26,7 +26,7 @@ def _format_event_time(ev: dict) -> str:
 
 def calendar_manage(
     action: str,
-    title_or_id: str,
+    title: str = "",
     new_title: str = "",
     event_date: str = "",
     start_time: str = "",
@@ -34,10 +34,11 @@ def calendar_manage(
     all_day: bool = False,
     color: str = "#22d3ee",
     target: str = "local",
+    title_or_id: str = "",
 ) -> str:
     """Create, update, or delete a calendar event in Rufus's unified planner."""
     act = (action or "").strip().lower()
-    clean_ref = (title_or_id or "").strip()
+    clean_ref = (title or title_or_id or "").strip()
 
     if act == "create":
         if not clean_ref:

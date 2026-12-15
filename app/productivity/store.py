@@ -124,6 +124,26 @@ def _local_date_str(epoch_ts: float | None = None) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
+def _emit_timer_finished_notification(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    from app.productivity.notifications_store import create_notification
+
+    label = str(row["label"] or "Focus Session")
+    mins = max(1, int(round(int(row["total_seconds"] or 0) / 60)))
+    create_notification(
+        kind="timer",
+        title=f"Focus session ended: {label}",
+        body=f"{mins}m {str(row['profile'] or 'deep')} session completed.",
+        action_tab="focus",
+        conn=conn,
+    )
+
+
+def _wake_scheduler() -> None:
+    from app.productivity.notifications_store import wake_scheduler
+
+    wake_scheduler()
+
+
 def _reconcile_timer(conn: sqlite3.Connection, now_ts: float | None = None) -> sqlite3.Row:
     now = time.time() if now_ts is None else now_ts
     row = conn.execute("SELECT * FROM active_timer WHERE id = 1").fetchone()
@@ -147,6 +167,7 @@ def _reconcile_timer(conn: sqlite3.Connection, now_ts: float | None = None) -> s
                     _local_date_str(completed_ts),
                 ),
             )
+            _emit_timer_finished_notification(conn, row)
         conn.execute(
             """
             UPDATE active_timer
@@ -210,7 +231,9 @@ def start_timer(duration_seconds: int | None = None, label: str | None = None, p
             (next_label, next_profile, secs, secs, now, ends_at, now),
         )
         row = conn.execute("SELECT * FROM active_timer WHERE id = 1").fetchone()
-        return _serialize_timer(row, now)
+        serialized = _serialize_timer(row, now)
+    _wake_scheduler()
+    return serialized
 
 
 def pause_timer() -> dict[str, Any]:
@@ -261,7 +284,9 @@ def resume_timer() -> dict[str, Any]:
                 (now + rem, extra_breaks, extra_break_secs, now),
             )
             updated = conn.execute("SELECT * FROM active_timer WHERE id = 1").fetchone()
-            return _serialize_timer(updated, now)
+            serialized = _serialize_timer(updated, now)
+        _wake_scheduler()
+        return serialized
 
     return start_timer(duration_seconds=restart_args[0], label=restart_args[1])
 
@@ -334,6 +359,17 @@ def set_timer_profile(profile: str) -> dict[str, Any]:
     with _connect() as conn:
         _reconcile_timer(conn, now)
         conn.execute("UPDATE active_timer SET profile = ?, updated_at = ? WHERE id = 1", (clean, now))
+        updated = conn.execute("SELECT * FROM active_timer WHERE id = 1").fetchone()
+        return _serialize_timer(updated, now)
+
+
+def set_timer_label(label: str | None = None) -> dict[str, Any]:
+    """Update active_timer label without resetting a running or paused timer."""
+    clean_label = (label or "").strip()[:120] or "Focus Session"
+    now = time.time()
+    with _connect() as conn:
+        _reconcile_timer(conn, now)
+        conn.execute("UPDATE active_timer SET label = ?, updated_at = ? WHERE id = 1", (clean_label, now))
         updated = conn.execute("SELECT * FROM active_timer WHERE id = 1").fetchone()
         return _serialize_timer(updated, now)
 

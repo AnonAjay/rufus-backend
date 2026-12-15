@@ -5,11 +5,14 @@ Samples ONLY executable names (never window titles or browser URLs) every 5s whi
 import asyncio
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
+import time
 
+from app.productivity.notifications_store import notification_hub
 from app.productivity.planner_store import pop_due_reminders
-from app.productivity.store import get_timer_state, record_app_usage_tick
+from app.productivity.store import _connect as _productivity_connect, get_timer_state, record_app_usage_tick
 
 logger = logging.getLogger(__name__)
 
@@ -108,25 +111,65 @@ def get_foreground_app_info() -> tuple[str, str, str, str] | None:
         return None
 
 
+def get_next_wakeup_seconds(max_interval: float = 5.0) -> float:
+    """Sleep up to max_interval, waking early on the earliest active timer end or reminder deadline."""
+    now = time.time()
+    best = max_interval
+    try:
+        with _productivity_connect() as conn:
+            t_row = conn.execute("SELECT mode, ends_at FROM active_timer WHERE id = 1").fetchone()
+            if t_row and t_row["mode"] == "running" and float(t_row["ends_at"] or 0) > 0:
+                best = min(best, max(0.05, float(t_row["ends_at"]) - now))
+            now_iso = datetime.now(timezone.utc).isoformat()
+            r_row = conn.execute(
+                """
+                SELECT remind_at FROM tasks
+                WHERE done = 0 AND remind_at != '' AND notified = 0 AND remind_at > ?
+                ORDER BY remind_at ASC LIMIT 1
+                """,
+                (now_iso,),
+            ).fetchone()
+            if r_row and r_row["remind_at"]:
+                due_epoch = datetime.fromisoformat(str(r_row["remind_at"])).timestamp()
+                best = min(best, max(0.05, due_epoch - now))
+    except Exception:
+        return max_interval
+    return max(0.05, min(max_interval, best))
+
+
 async def focus_usage_loop(interval_seconds: float = 5.0) -> None:
-    """Reconcile timer completion, due reminders, and accumulate active app usage while timer runs."""
+    """Reconcile timer completion, due reminders, notifications SSE, and foreground app usage."""
+    wake_event = notification_hub.bind_loop(asyncio.get_running_loop())
+    last_app_sample_ts = time.time()
     while True:
         try:
             pop_due_reminders()
             state = get_timer_state()
+            now = time.time()
             if state.get("mode") == "running":
-                info = get_foreground_app_info()
-                if info:
-                    app_key, display_name, category, color = info
-                    record_app_usage_tick(
-                        app_key,
-                        display_name,
-                        category,
-                        seconds_delta=int(interval_seconds),
-                        color=color,
-                    )
+                delta = int(round(now - last_app_sample_ts))
+                if delta >= 1:
+                    info = get_foreground_app_info()
+                    if info:
+                        app_key, display_name, category, color = info
+                        record_app_usage_tick(
+                            app_key,
+                            display_name,
+                            category,
+                            seconds_delta=min(delta, int(interval_seconds * 2)),
+                            color=color,
+                        )
+                    last_app_sample_ts = now
+            else:
+                last_app_sample_ts = now
+            notification_hub.flush_from_db()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.debug("Focus usage loop tick error: %s", exc)
-        await asyncio.sleep(interval_seconds)
+        sleep_for = get_next_wakeup_seconds(interval_seconds)
+        try:
+            await asyncio.wait_for(wake_event.wait(), timeout=sleep_for)
+            wake_event.clear()
+        except asyncio.TimeoutError:
+            pass

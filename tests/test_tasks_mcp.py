@@ -147,3 +147,47 @@ def test_tasks_mcp_tools_routing_and_stdio_discovery(monkeypatch, tmp_path: Path
             await mgr.close_all()
 
     asyncio.run(_run_tasks_roundtrip())
+
+
+def test_task_relative_delay_coercion_and_followup_routing(monkeypatch, tmp_path: Path):
+    _isolate_planner(monkeypatch, tmp_path)
+
+    # Coerce natural aliases ("reminder", "delay_minutes", "time") into canonical task_manage args
+    cleaned, err = agent_graph.coerce_and_validate_tool_args(
+        "task_manage",
+        {"action": "create", "reminder": "Call Ansh about project report", "delay_minutes": "1"},
+    )
+    assert err is None
+    assert cleaned["title"] == "Call Ansh about project report"
+    assert cleaned["in_minutes"] == 1
+
+    # Creating with in_minutes=1 sets dueDate + dueTime + UTC remind_at
+    msg = task_tools.task_manage(**cleaned)
+    assert "Created task 'Call Ansh about project report'" in msg
+    listed = planner_store.list_tasks("today")["tasks"]
+    assert len(listed) == 1
+    assert listed[0]["remindAt"] != ""
+
+    # Relative "in 5 minutes" string also resolves
+    t2 = planner_store.create_task("Check oven", due_time="in 5 minutes")
+    assert t2["remindAt"] != "" and t2["dueDate"] != ""
+
+    # Trusted recent_actions keeps follow-ups like "Project Report is the title" in tasks scope
+    assert (
+        agent_graph._is_media_or_volume_followup(
+            "Project Report is the title",
+            recent_actions=["Task: Create"],
+            classification_source="tier2_action_intent_gate",
+            laya_speech_score=0.101,
+        )
+        == "tasks"
+    )
+    scoped = {
+        t["name"]
+        for t in agent_graph.scope_tools_for_query(
+            "Project Report is the title",
+            agent_tools.TOOL_DEFINITIONS,
+            recent_actions=["Task: Create"],
+        )
+    }
+    assert scoped == {"task_manage", "task_list"}

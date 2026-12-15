@@ -87,6 +87,23 @@ def normalize_due_date(raw: str | None) -> str:
         return ""
 
 
+_REL_DELAY_RE = re.compile(r"^(?:in\s+)?(\d+)\s*(min|mins|minute|minutes|m|hr|hrs|hour|hours|h)\b", re.IGNORECASE)
+
+
+def resolve_relative_minutes(raw_time: str | None = None, in_minutes: int = 0) -> int:
+    if in_minutes and int(in_minutes) > 0:
+        return int(in_minutes)
+    val = (raw_time or "").strip()
+    if not val:
+        return 0
+    m = _REL_DELAY_RE.match(val)
+    if not m:
+        return 0
+    qty = int(m.group(1))
+    unit = m.group(2).lower()
+    return qty * 60 if unit.startswith("h") else qty
+
+
 def normalize_due_time(raw: str | None) -> str:
     val = (raw or "").strip()
     if not val:
@@ -203,21 +220,30 @@ def create_task(
     category: str = "engineering",
     origin: str = "local",
     notes: str = "",
+    in_minutes: int = 0,
 ) -> dict[str, Any]:
     clean_title = (title or "").strip()[:300]
     if not clean_title:
         raise ValueError("Task title cannot be empty.")
 
-    norm_date = normalize_due_date(due_date)
-    norm_time = normalize_due_time(due_time)
-    if norm_time and not norm_date:
-        norm_date = _today_date_str()
+    rel_mins = resolve_relative_minutes(due_time, in_minutes=in_minutes)
+    if rel_mins > 0:
+        target_utc = datetime.now(timezone.utc) + timedelta(minutes=rel_mins)
+        target_local = target_utc.astimezone()
+        norm_date = target_local.strftime("%Y-%m-%d")
+        norm_time = target_local.strftime("%H:%M")
+        remind_at = target_utc.isoformat()
+    else:
+        norm_date = normalize_due_date(due_date)
+        norm_time = normalize_due_time(due_time)
+        if norm_time and not norm_date:
+            norm_date = _today_date_str()
+        remind_at = _build_remind_at(norm_date, norm_time)
 
     clean_priority = priority.lower() if (priority or "").lower() in VALID_PRIORITIES else "normal"
     clean_category = category.lower() if (category or "").lower() in VALID_CATEGORIES else "engineering"
     clean_origin = origin.lower() if (origin or "").lower() in VALID_ORIGINS else "local"
     sync_status = "pending_push" if clean_origin in {"google", "notion"} else "local_only"
-    remind_at = _build_remind_at(norm_date, norm_time)
 
     tid = f"task-{uuid4().hex[:10]}"
     now = time.time()
@@ -245,6 +271,7 @@ def create_task(
             ),
         )
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+    store._wake_scheduler()
     return _serialize_task(row)
 
 
@@ -297,6 +324,7 @@ def update_task(task_id: str, **updates: Any) -> dict[str, Any] | None:
             (title, notes, category, priority, due_date, due_time, remind_at, notified, done, origin, sync_status, now, task_id),
         )
         updated = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    store._wake_scheduler()
     return _serialize_task(updated)
 
 
@@ -343,7 +371,9 @@ _PENDING_ALERTS: list[dict[str, Any]] = []
 
 
 def pop_due_reminders() -> list[dict[str, Any]]:
-    """Find newly due unnotified reminders, mark them notified, and queue them for UI/Island."""
+    """Find newly due unnotified reminders, mark them notified, log notifications, and queue alerts."""
+    from app.productivity.notifications_store import create_notification
+
     now_iso = datetime.now(timezone.utc).isoformat()
     with _connect() as conn:
         due_rows = conn.execute(
@@ -358,6 +388,16 @@ def pop_due_reminders() -> list[dict[str, Any]]:
             return []
         ids = [str(r["id"]) for r in due_rows]
         conn.executemany("UPDATE tasks SET notified = 1 WHERE id = ?", [(tid,) for tid in ids])
+        for r in due_rows:
+            due_part = f" • Due {r['due_time']}" if str(r["due_time"] or "") else ""
+            create_notification(
+                kind="reminder",
+                title=f"Reminder: {r['title']}",
+                body=f"{str(r['category'] or 'engineering').capitalize()} • {str(r['priority'] or 'normal')}{due_part}",
+                ref_id=str(r["id"]),
+                action_tab="tasks",
+                conn=conn,
+            )
     alerts = [_serialize_task(r) for r in due_rows]
     _PENDING_ALERTS.extend(alerts)
     return alerts

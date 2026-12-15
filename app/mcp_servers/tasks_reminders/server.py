@@ -21,9 +21,9 @@ def task_manage(
         Literal["create", "update", "complete", "reopen", "delete"],
         Field(description="Task CRUD operation: create, update, complete, reopen, or delete"),
     ],
-    title_or_id: Annotated[
+    title: Annotated[
         str,
-        Field(description="Task title (for create, or partial title/id to locate an existing task)"),
+        Field(description="Short descriptive title of the task or reminder (e.g. 'Call Ansh about project report')"),
     ],
     new_title: Annotated[
         str,
@@ -35,8 +35,12 @@ def task_manage(
     ] = "",
     due_time: Annotated[
         str,
-        Field(description="Due time in 24h 'HH:MM' or '3pm' format"),
+        Field(description="Due time in 24h 'HH:MM', '3pm', or relative like 'in 1 minute'"),
     ] = "",
+    in_minutes: Annotated[
+        int,
+        Field(description="Optional relative delay in minutes from now (e.g. 1 for 'in 1 minute')"),
+    ] = 0,
     priority: Annotated[
         Literal["normal", "high", "urgent"],
         Field(description="Task priority level"),
@@ -53,10 +57,11 @@ def task_manage(
     """Creates, updates, completes, reopens, or deletes tasks and scheduled reminders."""
     return _task_manage(
         action=action,
-        title_or_id=title_or_id,
+        title=title,
         new_title=new_title,
         due_date=due_date,
         due_time=due_time,
+        in_minutes=in_minutes,
         priority=priority,
         category=category,
         target=target,

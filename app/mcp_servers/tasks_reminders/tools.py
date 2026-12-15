@@ -23,17 +23,19 @@ def _format_due(task: dict) -> str:
 
 def task_manage(
     action: str,
-    title_or_id: str,
+    title: str = "",
     new_title: str = "",
     due_date: str = "",
     due_time: str = "",
+    in_minutes: int = 0,
     priority: str = "normal",
     category: str = "engineering",
     target: str = "local",
+    title_or_id: str = "",
 ) -> str:
     """Create, update, complete, reopen, or delete a task or scheduled reminder."""
     act = (action or "").strip().lower()
-    clean_ref = (title_or_id or "").strip()
+    clean_ref = (title or title_or_id or "").strip()
 
     if act == "create":
         if not clean_ref:
@@ -46,6 +48,7 @@ def task_manage(
                 priority=priority,
                 category=category,
                 origin=target,
+                in_minutes=in_minutes,
             )
         except ValueError as exc:
             return f"Could not create task: {exc}"

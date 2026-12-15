@@ -16,6 +16,7 @@ from app.devices.router import router as devices_router
 from app.mcp_servers.client_manager import mcp_manager
 from app.productivity.app_tracker import focus_usage_loop
 from app.productivity.calendar_router import router as calendar_router
+from app.productivity.notifications_router import router as notifications_router
 from app.productivity.router import router as timers_router
 from app.productivity.tasks_router import router as tasks_router
 from app.realtime.mqtt_client import connect_mqtt, disconnect_mqtt
@@ -98,6 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(timers_router)
     app.include_router(tasks_router)
     app.include_router(calendar_router)
+    app.include_router(notifications_router)
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

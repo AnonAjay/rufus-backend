@@ -21,9 +21,9 @@ def calendar_manage(
         Literal["create", "update", "delete"],
         Field(description="Calendar operation: create, update, or delete"),
     ],
-    title_or_id: Annotated[
+    title: Annotated[
         str,
-        Field(description="Event title (to create, or partial title/id to locate an existing event)"),
+        Field(description="Title of the calendar event"),
     ],
     new_title: Annotated[
         str,
@@ -57,7 +57,7 @@ def calendar_manage(
     """Creates, updates, or deletes events on Rufus's unified calendar."""
     return _calendar_manage(
         action=action,
-        title_or_id=title_or_id,
+        title=title,
         new_title=new_title,
         event_date=event_date,
         start_time=start_time,
