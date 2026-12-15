@@ -46,9 +46,16 @@ def init_hybrid_database() -> None:
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    synced INTEGER DEFAULT 0
+                    synced INTEGER DEFAULT 0,
+                    model_provider TEXT NOT NULL DEFAULT '',
+                    model_id TEXT NOT NULL DEFAULT ''
                 )
             """)
+            session_cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "model_provider" not in session_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN model_provider TEXT NOT NULL DEFAULT ''")
+            if "model_id" not in session_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN model_id TEXT NOT NULL DEFAULT ''")
 
             # 2. Verbatim messages table (Working Memory Buffer & Full History)
             conn.execute("""
@@ -180,6 +187,37 @@ class HybridMemoryManager:
                     "UPDATE sessions SET title = ?, updated_at = ?, synced = 0 WHERE id = ?",
                     (title, _now_iso(), session_id),
                 )
+        finally:
+            conn.close()
+
+    def set_session_model(self, session_id: str, provider: str = "", model_id: str = "") -> Dict[str, str]:
+        self.ensure_session(session_id)
+        clean_provider = (provider or "").strip()
+        clean_model = (model_id or "").strip()
+        conn = _get_connection()
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE sessions SET model_provider = ?, model_id = ?, updated_at = ? WHERE id = ?",
+                    (clean_provider, clean_model, _now_iso(), session_id),
+                )
+        finally:
+            conn.close()
+        return {"session_id": session_id, "provider": clean_provider, "model_id": clean_model}
+
+    def get_session_model(self, session_id: str) -> Dict[str, str]:
+        conn = _get_connection()
+        try:
+            row = conn.execute(
+                "SELECT model_provider, model_id FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return {"provider": "", "model_id": ""}
+            return {
+                "provider": str(row["model_provider"] or ""),
+                "model_id": str(row["model_id"] or ""),
+            }
         finally:
             conn.close()
 
@@ -347,6 +385,8 @@ class HybridMemoryManager:
                     s.created_at,
                     s.updated_at,
                     s.synced,
+                    s.model_provider,
+                    s.model_id,
                     COUNT(m.id) as message_count,
                     (SELECT text FROM messages WHERE session_id = s.id ORDER BY timestamp DESC LIMIT 1) as last_message,
                     (SELECT model_used FROM messages WHERE session_id = s.id AND model_used IS NOT NULL ORDER BY timestamp DESC LIMIT 1) as last_model

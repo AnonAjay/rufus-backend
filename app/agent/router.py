@@ -24,6 +24,8 @@ class ChatRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
     message: str = Field(..., min_length=1)
     persona: str = Field(default="companion")
+    model_id: str | None = None
+    provider: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -52,14 +54,22 @@ class ApprovalDecisionRequest(BaseModel):
     decision: str = Field(..., pattern="^(approved|denied)$")
     edited_text: str | None = None
     persona: str = Field(default="companion")
+    model_id: str | None = None
+    provider: str | None = None
 
 
 @router.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest) -> ChatResponse:
     try:
-        result = await run_agent(request.session_id, request.message, persona=request.persona)
+        result = await run_agent(
+            request.session_id,
+            request.message,
+            persona=request.persona,
+            model_id=request.model_id,
+            provider=request.provider,
+        )
     except LLMServiceUnavailableError as exc:
-        detail = str(exc) if get_settings().debug else "Configured Ollama model unavailable"
+        detail = str(exc) if get_settings().debug else "Configured LLM provider unavailable"
         raise HTTPException(status_code=503, detail=detail) from exc
 
     from app.agent.graph import sanitize_reply
@@ -80,6 +90,8 @@ async def voice(
     session_id: str = Form(..., min_length=1),
     audio_file: UploadFile = File(...),
     persona: str = Form("companion"),
+    model_id: str | None = Form(None),
+    provider: str | None = Form(None),
 ) -> VoiceResponse:
     audio_bytes = await audio_file.read()
     mime_type = audio_file.content_type or "application/octet-stream"
@@ -97,7 +109,13 @@ async def voice(
     authorization: dict[str, Any] | None = None
     if transcript:
         try:
-            result = await run_agent(session_id, transcript, persona=persona)
+            result = await run_agent(
+                session_id,
+                transcript,
+                persona=persona,
+                model_id=model_id,
+                provider=provider,
+            )
             reply_text = result["reply"]
             model_used = result.get("model_used") or settings.ollama_model
             actions = result.get("actions", [])
@@ -144,6 +162,8 @@ async def decide_pending_approval(request: ApprovalDecisionRequest) -> ChatRespo
         decision=request.decision,
         edited_text=request.edited_text,
         persona=request.persona,
+        model_id=request.model_id,
+        provider=request.provider,
     )
     cleaned_reply = sanitize_reply(result.get("reply", "")) or "Done."
     return ChatResponse(
@@ -206,6 +226,18 @@ async def get_session_messages(session_id: str):
                 )
                 break
     return {"session_id": session_id, "messages": messages}
+
+
+class SessionModelRequest(BaseModel):
+    provider: str = Field(default="")
+    model_id: str = Field(default="")
+
+
+@router.patch("/sessions/{session_id}/model")
+async def set_session_model(session_id: str, req: SessionModelRequest):
+    """Persist a conversation-specific LLM model override (or empty strings for global default)."""
+    from app.agent.hybrid_memory import hybrid_memory
+    return hybrid_memory.set_session_model(session_id, provider=req.provider, model_id=req.model_id)
 
 
 @router.delete("/sessions/{session_id}")

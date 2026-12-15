@@ -10,8 +10,9 @@ from langgraph.graph import END, StateGraph
 from app.agent.emotion import get_current_emotion
 from app.agent.hybrid_memory import hybrid_memory
 from app.agent.laya_router import classify_intent
-from app.agent.llm_router import get_completion
+from app.agent.llm_router import get_completion, use_llm_selection
 from app.agent.memory import conversation_memory
+from app.settings.settings_store import get_effective_persona_config
 from app.agent.tools import (
     TOOL_DEFINITIONS,
     execute_tool,
@@ -162,6 +163,9 @@ def get_system_prompt(persona: str = "companion", include_tools: bool = True) ->
     """Retrieve the specialized system prompt for the specified persona with injected persistent user memories."""
     source_dict = PERSONA_PROMPTS if include_tools else PERSONA_BASE_PROMPTS
     base_prompt = source_dict.get(persona, source_dict["companion"])
+    custom_note = get_effective_persona_config().get("personaCustomNote", "").strip()
+    if custom_note:
+        base_prompt = f"{base_prompt}\n\nUser behavior note: {custom_note}"
     memory_context = hybrid_memory.get_formatted_memory_context(limit=10)
     if memory_context:
         return f"{base_prompt}\n\n{memory_context}"
@@ -216,13 +220,18 @@ async def router_node(state: AgentState) -> AgentState:
             confidence = max(1.0 - confidence, 0.88) if classification.get("source") == "tier2_action_intent_gate" else max(confidence, 0.88)
 
     # Resolve effective persona:
-    # If the user locked a specific persona in the UI (not "auto"), honor their manual lock.
-    # If persona is "auto" or empty, adopt Laya's predicted persona intent.
+    # 1. Explicit UI request lock ("companion"|"instructor"|"researcher"|"coder")
+    # 2. Settings active_persona lock (if not "auto")
+    # 3. Laya's dynamic persona intent prediction
     requested_persona = state.get("persona", "auto")
     if requested_persona in {"companion", "instructor", "researcher", "coder"}:
         effective_persona = requested_persona
     else:
-        effective_persona = persona_intent
+        settings_persona = get_effective_persona_config().get("activePersona", "auto")
+        if settings_persona in {"companion", "instructor", "researcher", "coder"}:
+            effective_persona = settings_persona
+        else:
+            effective_persona = persona_intent
 
     logger.info(
         "Laya router classified intent: action=%s, persona=%s (effective=%s, confidence=%.2f, source=%s, reason=%s)",
@@ -1555,11 +1564,28 @@ async def _execute_confirmed_pending(
     }
 
 
+def _resolve_session_llm(
+    session_id: str,
+    provider: str | None = None,
+    model_id: str | None = None,
+) -> tuple[str | None, str | None]:
+    eff_provider = (provider or "").strip() or None
+    eff_model = (model_id or "").strip() or None
+    if not eff_model:
+        saved = hybrid_memory.get_session_model(session_id)
+        if saved.get("model_id"):
+            eff_model = saved["model_id"]
+            eff_provider = eff_provider or saved.get("provider") or None
+    return eff_provider, eff_model
+
+
 async def resolve_pending_approval(
     session_id: str,
     decision: str,
     edited_text: str | None = None,
     persona: str = "companion",
+    model_id: str | None = None,
+    provider: str | None = None,
 ) -> AgentState:
     """Resolve an active pending action explicitly via UI SecurityApprovalBox decision."""
     pending = hybrid_memory.get_pending_action(session_id)
@@ -1578,20 +1604,22 @@ async def resolve_pending_approval(
             "authorization": None,
         }
 
-    if decision == "approved":
-        return await _execute_confirmed_pending(
+    eff_provider, eff_model = _resolve_session_llm(session_id, provider, model_id)
+    with use_llm_selection(provider=eff_provider, model_id=eff_model):
+        if decision == "approved":
+            return await _execute_confirmed_pending(
+                session_id=session_id,
+                pending=pending,
+                message="Approved via authorization prompt",
+                persona=persona,
+                edited_text=edited_text,
+            )
+        return await _execute_cancel_pending(
             session_id=session_id,
             pending=pending,
-            message="Approved via authorization prompt",
+            message="Denied via authorization prompt",
             persona=persona,
-            edited_text=edited_text,
         )
-    return await _execute_cancel_pending(
-        session_id=session_id,
-        pending=pending,
-        message="Denied via authorization prompt",
-        persona=persona,
-    )
 
 
 async def _handle_pending_action(session_id: str, message: str, persona: str) -> AgentState | None:
@@ -1667,25 +1695,33 @@ async def _handle_pending_action(session_id: str, message: str, persona: str) ->
     return None
 
 
-async def run_agent(session_id: str, message: str, persona: str = "companion") -> AgentState:
-    handled = await _handle_pending_action(session_id, message, persona)
-    if handled is not None:
-        return handled
+async def run_agent(
+    session_id: str,
+    message: str,
+    persona: str = "companion",
+    model_id: str | None = None,
+    provider: str | None = None,
+) -> AgentState:
+    eff_provider, eff_model = _resolve_session_llm(session_id, provider, model_id)
+    with use_llm_selection(provider=eff_provider, model_id=eff_model):
+        handled = await _handle_pending_action(session_id, message, persona)
+        if handled is not None:
+            return handled
 
-    state = await agent_graph.ainvoke(
-        {
-            "session_id": session_id,
-            "message": message,
-            "persona": persona,
-            "reply": "",
-            "model_used": "",
-            "action_type": "",
-            "confidence": 0.95,
-            "actions": [],
-            "tool_calls": [],
-            "messages": [],
-        }
-    )
-    # Fire asynchronous background memory extraction (zero latency added to turn)
-    asyncio.create_task(_auto_extract_memory_background(message, state.get("reply", "")))
-    return state
+        state = await agent_graph.ainvoke(
+            {
+                "session_id": session_id,
+                "message": message,
+                "persona": persona,
+                "reply": "",
+                "model_used": "",
+                "action_type": "",
+                "confidence": 0.95,
+                "actions": [],
+                "tool_calls": [],
+                "messages": [],
+            }
+        )
+        # Fire asynchronous background memory extraction (zero latency added to turn)
+        asyncio.create_task(_auto_extract_memory_background(message, state.get("reply", "")))
+        return state

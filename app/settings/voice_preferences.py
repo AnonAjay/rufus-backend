@@ -35,13 +35,24 @@ def set_voice_preference(session_id: str, voice_path: str) -> dict[str, str]:
 
     stored_path = str(path.relative_to(BASE_DIR)).replace("\\", "/")
     _voice_preferences[session_id] = stored_path
+    try:
+        from app.settings.settings_store import update_general_settings
+
+        update_general_settings(default_voice_path=stored_path)
+    except Exception:
+        pass
     return {"session_id": session_id, "voice_path": stored_path}
 
 
 def get_voice_preference(session_id: Optional[str]) -> Optional[str]:
-    if not session_id:
+    if session_id and session_id in _voice_preferences:
+        return _voice_preferences[session_id]
+    try:
+        from app.settings.settings_store import get_default_voice_path
+
+        return get_default_voice_path()
+    except Exception:
         return None
-    return _voice_preferences.get(session_id)
 
 
 def clear_voice_preferences() -> None:

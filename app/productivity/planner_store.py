@@ -271,7 +271,7 @@ def create_task(
             ),
         )
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
-    store._wake_scheduler()
+    base_store._wake_scheduler()
     return _serialize_task(row)
 
 
@@ -324,7 +324,7 @@ def update_task(task_id: str, **updates: Any) -> dict[str, Any] | None:
             (title, notes, category, priority, due_date, due_time, remind_at, notified, done, origin, sync_status, now, task_id),
         )
         updated = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    store._wake_scheduler()
+    base_store._wake_scheduler()
     return _serialize_task(updated)
 
 

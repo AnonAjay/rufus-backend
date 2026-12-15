@@ -120,18 +120,22 @@ def get_next_wakeup_seconds(max_interval: float = 5.0) -> float:
             t_row = conn.execute("SELECT mode, ends_at FROM active_timer WHERE id = 1").fetchone()
             if t_row and t_row["mode"] == "running" and float(t_row["ends_at"] or 0) > 0:
                 best = min(best, max(0.05, float(t_row["ends_at"]) - now))
-            now_iso = datetime.now(timezone.utc).isoformat()
-            r_row = conn.execute(
-                """
-                SELECT remind_at FROM tasks
-                WHERE done = 0 AND remind_at != '' AND notified = 0 AND remind_at > ?
-                ORDER BY remind_at ASC LIMIT 1
-                """,
-                (now_iso,),
-            ).fetchone()
-            if r_row and r_row["remind_at"]:
-                due_epoch = datetime.fromisoformat(str(r_row["remind_at"])).timestamp()
-                best = min(best, max(0.05, due_epoch - now))
+            try:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                r_row = conn.execute(
+                    """
+                    SELECT remind_at FROM tasks
+                    WHERE done = 0 AND remind_at != '' AND notified = 0 AND remind_at > ?
+                    ORDER BY remind_at ASC LIMIT 1
+                    """,
+                    (now_iso,),
+                ).fetchone()
+                if r_row and r_row["remind_at"]:
+                    due_epoch = datetime.fromisoformat(str(r_row["remind_at"])).timestamp()
+                    best = min(best, max(0.05, due_epoch - now))
+            except Exception:
+                # tasks table may not be initialized yet if only timer endpoints were used
+                pass
     except Exception:
         return max_interval
     return max(0.05, min(max_interval, best))

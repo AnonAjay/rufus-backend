@@ -41,7 +41,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         logger.warning("MQTT backend connection failed during startup: %s", exc)
     try:
-        await get_completion([{"role": "user", "content": "hi"}])
+        from app.settings.settings_store import get_effective_llm_defaults
+
+        if get_effective_llm_defaults().get("provider", "ollama") == "ollama":
+            await get_completion([{"role": "user", "content": "hi"}])
     except Exception as exc:
         logger.warning("Ollama pre-warm failed during startup: %s", exc)
     try:
