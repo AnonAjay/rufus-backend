@@ -27,6 +27,9 @@ class UpdateSettingsRequest(BaseModel):
     active_persona: str | None = None
     persona_custom_note: str | None = Field(default=None, max_length=500)
     default_voice_path: str | None = None
+    robot_enabled: bool | None = None
+    robot_tts_enabled: bool | None = None
+    robot_device_id: str | None = Field(default=None, max_length=64)
 
 
 class UpdateProviderRequest(BaseModel):
@@ -72,6 +75,9 @@ async def api_update_settings(req: UpdateSettingsRequest):
             active_persona=req.active_persona,
             persona_custom_note=req.persona_custom_note,
             default_voice_path=req.default_voice_path,
+            robot_enabled=req.robot_enabled,
+            robot_tts_enabled=req.robot_tts_enabled,
+            robot_device_id=req.robot_device_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

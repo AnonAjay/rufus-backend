@@ -166,7 +166,11 @@ async def focus_usage_loop(interval_seconds: float = 5.0) -> None:
                     last_app_sample_ts = now
             else:
                 last_app_sample_ts = now
-            notification_hub.flush_from_db()
+            new_notifs = notification_hub.flush_from_db()
+            if new_notifs:
+                from app.devices.robot_router import notify_robot_for_alerts
+
+                notify_robot_for_alerts(new_notifs)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

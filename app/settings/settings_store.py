@@ -186,6 +186,9 @@ def _connect() -> sqlite3.Connection:
             "active_persona": "auto",
             "persona_custom_note": "",
             "default_voice_path": cfg.piper_voice_path,
+            "robot_enabled": "0",
+            "robot_tts_enabled": "0",
+            "robot_device_id": "rufus-001",
             "models_seeded": "1",
         }
         for k, v in defaults.items():
@@ -262,6 +265,18 @@ def get_default_voice_path() -> str:
     cfg = get_settings()
     with _connect() as conn:
         return _get_meta(conn, "default_voice_path", cfg.piper_voice_path) or cfg.piper_voice_path
+
+
+def get_robot_settings() -> dict[str, Any]:
+    with _connect() as conn:
+        enabled = _get_meta(conn, "robot_enabled", "0") == "1"
+        tts_enabled = _get_meta(conn, "robot_tts_enabled", "0") == "1"
+        device_id = _get_meta(conn, "robot_device_id", "rufus-001") or "rufus-001"
+    return {
+        "robotEnabled": enabled,
+        "robotTtsEnabled": tts_enabled,
+        "robotDeviceId": device_id,
+    }
 
 
 def _fetch_live_ollama_tags(base_url: str) -> tuple[bool, list[str]]:
@@ -368,6 +383,7 @@ def get_settings_snapshot(include_live_ollama: bool = True) -> dict[str, Any]:
     defaults = get_effective_llm_defaults()
     persona_cfg = get_effective_persona_config()
     voice_path = get_default_voice_path()
+    robot_cfg = get_robot_settings()
     catalog = list_all_models(include_live_ollama=include_live_ollama)
     return {
         "defaultProvider": defaults["provider"],
@@ -375,6 +391,7 @@ def get_settings_snapshot(include_live_ollama: bool = True) -> dict[str, Any]:
         "autoFallbackOllama": defaults["autoFallbackOllama"],
         "requestTimeoutSeconds": defaults["requestTimeoutSeconds"],
         **persona_cfg,
+        **robot_cfg,
         "defaultVoicePath": voice_path,
         "whisperModelSize": cfg.whisper_model_size,
         "voices": list_available_voices(),
@@ -391,6 +408,9 @@ def update_general_settings(
     active_persona: str | None = None,
     persona_custom_note: str | None = None,
     default_voice_path: str | None = None,
+    robot_enabled: bool | None = None,
+    robot_tts_enabled: bool | None = None,
+    robot_device_id: str | None = None,
 ) -> dict[str, Any]:
     with _connect() as conn:
         if default_provider is not None:
@@ -426,6 +446,22 @@ def update_general_settings(
             conn.execute(
                 "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('default_voice_path', ?)",
                 (default_voice_path.strip(),),
+            )
+        if robot_enabled is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('robot_enabled', ?)",
+                ("1" if robot_enabled else "0",),
+            )
+        if robot_tts_enabled is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('robot_tts_enabled', ?)",
+                ("1" if robot_tts_enabled else "0",),
+            )
+        if robot_device_id is not None:
+            clean_dev = robot_device_id.strip()[:64] or "rufus-001"
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('robot_device_id', ?)",
+                (clean_dev,),
             )
     return get_settings_snapshot(include_live_ollama=False)
 

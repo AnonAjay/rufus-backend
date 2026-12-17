@@ -13,6 +13,7 @@ from app.agent.stt_client import load_whisper_model
 from app.config import get_settings
 from app.db.session import dispose_engine, initialize_database
 from app.devices.router import router as devices_router
+from app.devices.robot_router import router as robot_router
 from app.mcp_servers.client_manager import mcp_manager
 from app.productivity.app_tracker import focus_usage_loop
 from app.productivity.calendar_router import router as calendar_router
@@ -23,6 +24,7 @@ from app.realtime.mqtt_client import connect_mqtt, disconnect_mqtt
 from app.reminders.router import router as reminders_router
 from app.settings.router import router as settings_router
 from app.stunts.router import router as stunts_router
+from app.vision.router import router as vision_router
 
 
 logger = logging.getLogger(__name__)
@@ -96,9 +98,11 @@ def create_app() -> FastAPI:
 
     app.include_router(agent_router)
     app.include_router(devices_router)
+    app.include_router(robot_router)
     app.include_router(reminders_router)
     app.include_router(settings_router)
     app.include_router(stunts_router)
+    app.include_router(vision_router)
     app.include_router(timers_router)
     app.include_router(tasks_router)
     app.include_router(calendar_router)

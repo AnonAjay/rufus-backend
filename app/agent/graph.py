@@ -13,6 +13,7 @@ from app.agent.laya_router import classify_intent
 from app.agent.llm_router import get_completion, use_llm_selection
 from app.agent.memory import conversation_memory
 from app.settings.settings_store import get_effective_persona_config
+from app.vision.tools import use_client_mode
 from app.agent.tools import (
     TOOL_DEFINITIONS,
     execute_tool,
@@ -541,6 +542,46 @@ def scope_tools_for_query(
         if scoped:
             return scoped
 
+    # 4e. Camera Face Recognition, Mood & Person Memory
+    if any(
+        k in q
+        for k in [
+            "on camera", "on the camera", "camera", "webcam", "in front of",
+            "using the laptop", "using laptop", "sitting here", "who do you see",
+            "looking at you", "detect face", "face", "emotion", "mood",
+        ]
+    ):
+        allowed = {"identify_person_on_camera", "lookup_person_memory"}
+        scoped = [t for t in active_tools if _get_name(t) in allowed]
+        if scoped:
+            return scoped
+
+    if any(
+        k in q
+        for k in [
+            "tell me about ", "what do you know about ", "remember about ",
+            "about him", "about her", "who is he", "who is she",
+        ]
+    ):
+        allowed = {"lookup_person_memory", "save_user_memory"}
+        scoped = [t for t in active_tools if _get_name(t) in allowed]
+        if scoped:
+            return scoped
+
+    # Check if query asks "who is <enrolled_person>"
+    try:
+        enrolled_names = [
+            str(f.get("name") or "").strip().lower()
+            for f in hybrid_memory.list_known_faces(include_blobs=False)
+        ]
+        if any(name and re.search(rf"\b{re.escape(name)}\b", q) for name in enrolled_names):
+            allowed = {"lookup_person_memory", "identify_person_on_camera", "save_user_memory"}
+            scoped = [t for t in active_tools if _get_name(t) in allowed]
+            if scoped:
+                return scoped
+    except Exception:
+        pass
+
     # 5. Live observation & Vision AI (search & screen inspection)
     if any(k in q for k in ["search", "weather", "forecast", "news", "price", "stock", "look up", "screen", "display", "monitor", "screenshot", "terminal", "dekho"]):
         allowed = {"web_search", "inspect_screen", "capture_screenshot"}
@@ -667,6 +708,8 @@ OBSERVATION_TOOLS = {
     "whatsapp_list_chats",
     "whatsapp_get_message_context",
     "whatsapp_get_status",
+    "identify_person_on_camera",
+    "lookup_person_memory",
 }
 
 
@@ -1239,6 +1282,18 @@ async def tools_node(state: AgentState) -> AgentState:
                 actions.append("Listed recent WhatsApp chats")
             elif tool_name == "whatsapp_get_message_context":
                 actions.append("Read WhatsApp message context")
+            elif tool_name == "identify_person_on_camera":
+                if tool_result.startswith("Blocked:"):
+                    actions.append("Blocked: Camera Vision (requires Island or Robot mode)")
+                else:
+                    actions.append("Scanned webcam for identity & mood")
+            elif tool_name == "lookup_person_memory":
+                target_person = str(tool_args.get("person_name") or "").strip()
+                actions.append(
+                    f"Looked up memory for {target_person}"
+                    if target_person
+                    else "Looked up person memory"
+                )
         else:
             clean_name = tool_name.replace("_", " ").title()
             actions.append(f"Executed {clean_name}")
@@ -1701,9 +1756,10 @@ async def run_agent(
     persona: str = "companion",
     model_id: str | None = None,
     provider: str | None = None,
+    client_mode: str = "desktop",
 ) -> AgentState:
     eff_provider, eff_model = _resolve_session_llm(session_id, provider, model_id)
-    with use_llm_selection(provider=eff_provider, model_id=eff_model):
+    with use_llm_selection(provider=eff_provider, model_id=eff_model), use_client_mode(client_mode):
         handled = await _handle_pending_action(session_id, message, persona)
         if handled is not None:
             return handled

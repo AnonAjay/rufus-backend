@@ -157,6 +157,10 @@ ACTION_PATTERNS = [
     r"\b(?:search\s+(?:online|the\s+web|google)\s+for|look\s+up)\b.*?\b(?:weather|forecast|temperature|stock|price|news|score|rates?|gold|release)\b",
     # Vision & Screen inspection
     r"\b(?:inspect|take\s+a\s+screenshot|capture\s+(?:the\s+)?screen|what'?s\s+on\s+(?:my\s+)?screen|look\s+at\s+(?:my\s+)?screen|read\s+(?:the\s+)?(?:screen|monitor|display|terminal))\b",
+    # Camera face & emotion recognition
+    r"\b(?:who(?:'s|\s+is)\s+(?:on\s+(?:the\s+)?camera|in\s+front\s+of\s+(?:the\s+)?(?:camera|me|you)|using\s+(?:the\s+)?laptop|sitting\s+here|looking\s+at\s+you)|check\s+(?:the\s+)?(?:camera|webcam)|(?:detect|check|read)\s+(?:my\s+|their\s+)?(?:face|emotion|mood)|who\s+do\s+you\s+see)\b",
+    # Enrolled person memory follow-ups
+    r"\b(?:tell\s+me\s+about\s+(?:him|her|them|this\s+person)|who\s+is\s+(?:he|she|this\s+guy|this\s+person))\b",
     # Physical stunts / Robot movements
     r"\b(?:sit|stand|wag|backflip|dance|walk|bark|stunt|move)\b",
     # Productivity, Timers & Tasks
@@ -183,7 +187,7 @@ SPEECH_PATTERNS = [
     r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|howdy)\b",
     r"\b(?:how\s+are\s+you|who\s+are\s+you|what\s+is\s+your\s+name|tell\s+me\s+about\s+yourself)\b",
     r"\b(?:tell\s+me\s+a\s+joke|what\s+do\s+you\s+think\s+about|can\s+we\s+talk)\b",
-    r"^(?:what\s+is|who\s+is|why\s+is|how\s+does|how\s+do|explain|define|tell\s+me\s+what)\s+(?!my\s+screen)",
+    r"^(?:what\s+is|who\s+is|why\s+is|how\s+does|how\s+do|explain|define|tell\s+me\s+what)\s+(?!my\s+screen|on\s+(?:the\s+)?camera|in\s+front\s+of|using\s+(?:the\s+)?laptop)",
 ]
 
 # Patterns specifically identifying pure conceptual / educational requests
@@ -219,11 +223,30 @@ def detect_persona_heuristic(cleaned: str) -> PersonaIntent:
     return "companion"
 
 
+def _has_enrolled_person_query(cleaned: str) -> bool:
+    """Promote 'tell me about <name>' / 'who is <name>' to action when <name> matches an enrolled face."""
+    if not any(
+        cue in cleaned
+        for cue in ("tell me about", "who is", "what do you know about", "remember about", "about ")
+    ):
+        return False
+    try:
+        from app.agent.hybrid_memory import hybrid_memory
+
+        for face in hybrid_memory.list_known_faces(include_blobs=False):
+            fname = str(face.get("name") or "").strip().lower()
+            if fname and re.search(rf"\b{re.escape(fname)}\b", cleaned):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def classify_with_fallback(text: str) -> ClassificationResult:
     """Heuristic 5-Tier Priority Cascade when Laya is not installed or loading."""
     cleaned = text.strip().lower()
 
-    has_action_verb = any(re.search(p, cleaned) for p in ACTION_PATTERNS)
+    has_action_verb = any(re.search(p, cleaned) for p in ACTION_PATTERNS) or _has_enrolled_person_query(cleaned)
     is_coding = any(re.search(p, cleaned) for p in CODER_PATTERNS)
     is_research = any(re.search(p, cleaned) for p in RESEARCHER_PATTERNS)
     is_conceptual = any(re.search(p, cleaned) for p in CONCEPTUAL_PATTERNS)
@@ -294,7 +317,7 @@ def classify_intent(text: str) -> ClassificationResult:
         }
 
     cleaned = text.strip().lower()
-    has_action_verb = any(re.search(p, cleaned) for p in ACTION_PATTERNS)
+    has_action_verb = any(re.search(p, cleaned) for p in ACTION_PATTERNS) or _has_enrolled_person_query(cleaned)
     is_conceptual = any(re.search(p, cleaned) for p in CONCEPTUAL_PATTERNS)
 
     global _laya_router, _laya_init_failed

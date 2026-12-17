@@ -24,10 +24,21 @@ rufus_data_backup*/
 data_e2e_backup*/
 data_temp*/
 
-piper_voices/
-models/
+piper_voices/*
+!piper_voices/.gitkeep
+models/*
+!models/.gitkeep
+!models/vision/
+models/vision/*
+!models/vision/.gitkeep
 *.onnx
 *.onnx.json
+*.safetensors
+*.pt
+*.pth
+*.gguf
+*.bin
+*.zip
 *.db-wal
 *.db-shm
 *.db-journal
@@ -35,15 +46,24 @@ whatsapp-bridge/store/
 whatsapp-bridge/*.exe
 
 # Security: never leak personal DBs, contacts, screenshots, logs, or credentials
+data/*
+!data/.gitkeep
+!data/known_faces/
+data/known_faces/*
+!data/known_faces/.gitkeep
 data/*.db*
 data/*.sqlite*
 data/*.vcf
 data/contacts.json
 *.vcf
-tmp_cache/
+pipeline_results.json
+benchmark_pipeline_results.json
+tmp_cache/*
+!tmp_cache/.gitignore
 tmp_pytest/
 logs/
 *firebase*adminsdk*.json
 *credentials*.json
+*token*.json
 *.pem
 *.key

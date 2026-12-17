@@ -19,7 +19,7 @@ PERMISSIONS_FILE = DATA_DIR / "tool_permissions.json"
 # Mapping between skill/integration IDs and backend tool names
 INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
     "research": ["web_search"],
-    "vision": ["inspect_screen", "capture_screenshot"],
+    "vision": ["inspect_screen", "capture_screenshot", "identify_person_on_camera"],
     "volume": ["system_volume"],
     "display": ["screen_brightness"],
     "spotify": ["spotify_control", "spotify_get_current_track", "spotify_library"],
@@ -27,7 +27,7 @@ INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
     "tasks": ["task_manage", "task_list"],
     "calendar": ["calendar_manage", "calendar_list"],
     "stunts": ["robot_stunt"],
-    "memory": ["save_user_memory"],
+    "memory": ["save_user_memory", "lookup_person_memory"],
     "workstation": ["lock_workstation", "system_power"],
 }
 
@@ -55,7 +55,7 @@ ACTION_TOOL_MAP: dict[str, str | list[str]] = {
     "system.display": "screen_brightness",
     "system.lock": "lock_workstation",
     "system.power": "system_power",
-    "system.vision": "inspect_screen",
+    "system.vision": ["inspect_screen", "identify_person_on_camera"],
     "research.web": "web_search",
     "robot.stunt": "robot_stunt",
 }
@@ -78,6 +78,8 @@ DEFAULT_PERMISSIONS: dict[str, Any] = {
         "screen_brightness": True,
         "inspect_screen": True,
         "capture_screenshot": True,
+        "identify_person_on_camera": True,
+        "lookup_person_memory": True,
         "spotify_control": True,
         "spotify_get_current_track": True,
         "spotify_library": True,

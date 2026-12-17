@@ -61,7 +61,7 @@ def load_whisper_model() -> Any:
     return _whisper_model
 
 
-def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
+def _transcribe_local_sync(audio_bytes: bytes, mime_type: str, vad_filter: bool = True) -> str:
     if not audio_bytes or len(audio_bytes) < 1000:
         logger.info("Audio payload too small (%d bytes), skipping transcription", len(audio_bytes) if audio_bytes else 0)
         return ""
@@ -87,7 +87,7 @@ def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
             audio_path,
             initial_prompt=prompt_hint,
             hotwords=hotwords_hint,
-            vad_filter=True,
+            vad_filter=vad_filter,
             condition_on_previous_text=False,
         )
         return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
@@ -98,5 +98,5 @@ def _transcribe_local_sync(audio_bytes: bytes, mime_type: str) -> str:
             os.unlink(audio_path)
 
 
-async def transcribe_audio(audio_bytes: bytes, mime_type: str) -> str:
-    return await asyncio.to_thread(_transcribe_local_sync, audio_bytes, mime_type)
+async def transcribe_audio(audio_bytes: bytes, mime_type: str, vad_filter: bool = True) -> str:
+    return await asyncio.to_thread(_transcribe_local_sync, audio_bytes, mime_type, vad_filter)

@@ -16,6 +16,7 @@ from app.mcp_servers.timer.server import mcp as timer_mcp
 from app.mcp_servers.whatsapp.server import mcp as whatsapp_mcp
 from app.mcp_servers.workstation.server import mcp as workstation_mcp
 from app.mcp_servers.workstation.tools import APP_ALLOWLIST
+from app.vision.tools import VISION_TOOL_DEFINITIONS, VISION_TOOL_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,7 @@ TOOL_DEFINITIONS = [
         },
     },
     *_WHATSAPP_TOOL_DEFINITIONS,
+    *VISION_TOOL_DEFINITIONS,
 ]
 
 _inspect_fn = _WORKSTATION_TOOL_REGISTRY.get("inspect_screen")
@@ -191,6 +193,7 @@ TOOL_REGISTRY: dict[str, Callable[..., Any]] = {
     **_CALENDAR_TOOL_REGISTRY,
     "save_user_memory": save_user_memory,
     **_WHATSAPP_TOOL_REGISTRY,
+    **VISION_TOOL_REGISTRY,
 }
 
 _ORIGINAL_TOOL_REGISTRY: dict[str, Callable[..., Any]] = dict(TOOL_REGISTRY)

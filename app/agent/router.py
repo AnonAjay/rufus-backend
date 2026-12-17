@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import logging
 from typing import Any
@@ -26,6 +27,7 @@ class ChatRequest(BaseModel):
     persona: str = Field(default="companion")
     model_id: str | None = None
     provider: str | None = None
+    client_mode: str = Field(default="desktop")
 
 
 class ChatResponse(BaseModel):
@@ -67,13 +69,17 @@ async def chat(request: ChatRequest) -> ChatResponse:
             persona=request.persona,
             model_id=request.model_id,
             provider=request.provider,
+            client_mode=request.client_mode,
         )
     except LLMServiceUnavailableError as exc:
         detail = str(exc) if get_settings().debug else "Configured LLM provider unavailable"
         raise HTTPException(status_code=503, detail=detail) from exc
 
     from app.agent.graph import sanitize_reply
+    from app.devices.robot_router import dispatch_robot_tts_if_enabled
+
     cleaned_reply = sanitize_reply(result.get("reply", "")) or "I've handled that for you."
+    asyncio.create_task(dispatch_robot_tts_if_enabled(cleaned_reply))
 
     return ChatResponse(
         reply=cleaned_reply,
@@ -92,6 +98,7 @@ async def voice(
     persona: str = Form("companion"),
     model_id: str | None = Form(None),
     provider: str | None = Form(None),
+    client_mode: str = Form("desktop"),
 ) -> VoiceResponse:
     audio_bytes = await audio_file.read()
     mime_type = audio_file.content_type or "application/octet-stream"
@@ -115,6 +122,7 @@ async def voice(
                 persona=persona,
                 model_id=model_id,
                 provider=provider,
+                client_mode=client_mode,
             )
             reply_text = result["reply"]
             model_used = result.get("model_used") or settings.ollama_model
@@ -138,6 +146,10 @@ async def voice(
         audio_mime_type = get_tts_audio_mime_type()
     except Exception as exc:
         logger.warning("TTS failed for voice request: %s", exc)
+
+    from app.devices.robot_router import dispatch_robot_tts_if_enabled
+
+    asyncio.create_task(dispatch_robot_tts_if_enabled(reply_text))
 
     return VoiceResponse(
         transcript=transcript,

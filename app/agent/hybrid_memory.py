@@ -139,6 +139,26 @@ def init_hybrid_database() -> None:
                 )
             """)
 
+            # 8. Enrolled Known Faces (512-D ArcFace Embeddings + Social Context)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS known_faces (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    relationship TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    embedding_blob BLOB NOT NULL,
+                    thumbnail_b64 TEXT NOT NULL DEFAULT '',
+                    last_emotion TEXT NOT NULL DEFAULT 'neutral',
+                    last_seen_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_known_faces_name
+                ON known_faces(LOWER(name))
+            """)
+
         logger.info("Local Rufus hybrid memory database initialized at %s", DB_PATH)
     finally:
         conn.close()
@@ -666,6 +686,252 @@ class HybridMemoryManager:
                 conn.execute("DELETE FROM pending_actions WHERE session_id = ?", (session_id,))
         finally:
             conn.close()
+
+    # =========================================================================
+    # ENROLLED KNOWN FACES & SOCIAL MEMORY LOOKUP
+    # =========================================================================
+
+    def _ensure_known_faces_table(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS known_faces (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                relationship TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                embedding_blob BLOB NOT NULL,
+                thumbnail_b64 TEXT NOT NULL DEFAULT '',
+                last_emotion TEXT NOT NULL DEFAULT 'neutral',
+                last_seen_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+
+    def upsert_known_face(
+        self,
+        *,
+        name: str,
+        relationship: str = "",
+        notes: str = "",
+        embedding_blob: bytes,
+        thumbnail_b64: str = "",
+    ) -> Dict[str, Any]:
+        """Enroll or update a recognized person's face embedding and sync to persistent relationship memory."""
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("Person name cannot be empty.")
+        clean_rel = (relationship or "").strip()
+        clean_notes = (notes or "").strip()
+        now = _now_iso()
+
+        conn = _get_connection()
+        try:
+            with conn:
+                self._ensure_known_faces_table(conn)
+                existing = conn.execute(
+                    "SELECT id FROM known_faces WHERE LOWER(name) = LOWER(?) LIMIT 1",
+                    (clean_name,),
+                ).fetchone()
+                if existing:
+                    fid = existing["id"]
+                    conn.execute(
+                        """
+                        UPDATE known_faces
+                        SET name = ?, relationship = ?, notes = ?, embedding_blob = ?,
+                            thumbnail_b64 = CASE WHEN ? != '' THEN ? ELSE thumbnail_b64 END,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            clean_name,
+                            clean_rel,
+                            clean_notes,
+                            sqlite3.Binary(embedding_blob),
+                            thumbnail_b64,
+                            thumbnail_b64,
+                            now,
+                            fid,
+                        ),
+                    )
+                else:
+                    fid = f"face-{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        """
+                        INSERT INTO known_faces (
+                            id, name, relationship, notes, embedding_blob, thumbnail_b64,
+                            last_emotion, last_seen_at, created_at, updated_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, 'neutral', NULL, ?, ?)
+                        """,
+                        (
+                            fid,
+                            clean_name,
+                            clean_rel,
+                            clean_notes,
+                            sqlite3.Binary(embedding_blob),
+                            thumbnail_b64,
+                            now,
+                            now,
+                        ),
+                    )
+        finally:
+            conn.close()
+
+        mem_parts = [p for p in (clean_rel, clean_notes) if p]
+        if mem_parts:
+            self.save_user_memory(
+                category="relationship",
+                title=clean_name,
+                content=" — ".join(mem_parts),
+            )
+
+        return {
+            "id": fid,
+            "name": clean_name,
+            "relationship": clean_rel,
+            "notes": clean_notes,
+            "thumbnail_b64": thumbnail_b64,
+            "last_emotion": "neutral",
+            "last_seen_at": None,
+            "updated_at": now,
+        }
+
+    def list_known_faces(self, include_blobs: bool = False) -> List[Dict[str, Any]]:
+        """List enrolled faces; omit raw 2 KB float32 vectors for UI responses unless requested."""
+        conn = _get_connection()
+        try:
+            self._ensure_known_faces_table(conn)
+            cols = (
+                "id, name, relationship, notes, embedding_blob, thumbnail_b64, last_emotion, last_seen_at, created_at, updated_at"
+                if include_blobs
+                else "id, name, relationship, notes, thumbnail_b64, last_emotion, last_seen_at, created_at, updated_at"
+            )
+            rows = conn.execute(
+                f"SELECT {cols} FROM known_faces ORDER BY COALESCE(last_seen_at, updated_at) DESC"
+            ).fetchall()
+            result: List[Dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                if include_blobs and isinstance(item.get("embedding_blob"), memoryview):
+                    item["embedding_blob"] = bytes(item["embedding_blob"])
+                result.append(item)
+            return result
+        finally:
+            conn.close()
+
+    def update_known_face_observation(self, face_id: str, emotion: str) -> None:
+        now = _now_iso()
+        conn = _get_connection()
+        try:
+            with conn:
+                self._ensure_known_faces_table(conn)
+                conn.execute(
+                    """
+                    UPDATE known_faces
+                    SET last_emotion = ?, last_seen_at = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    ((emotion or "neutral").strip().lower(), now, now, face_id),
+                )
+        finally:
+            conn.close()
+
+    def update_known_face_profile(
+        self,
+        face_id: str,
+        *,
+        name: Optional[str] = None,
+        relationship: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        conn = _get_connection()
+        try:
+            self._ensure_known_faces_table(conn)
+            row = conn.execute("SELECT * FROM known_faces WHERE id = ?", (face_id,)).fetchone()
+            if not row:
+                return None
+            new_name = (name if name is not None else row["name"]).strip() or row["name"]
+            new_rel = (relationship if relationship is not None else row["relationship"]).strip()
+            new_notes = (notes if notes is not None else row["notes"]).strip()
+            now = _now_iso()
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE known_faces
+                    SET name = ?, relationship = ?, notes = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_name, new_rel, new_notes, now, face_id),
+                )
+        finally:
+            conn.close()
+
+        mem_parts = [p for p in (new_rel, new_notes) if p]
+        if mem_parts:
+            self.save_user_memory("relationship", new_name, " — ".join(mem_parts))
+
+        return {
+            "id": face_id,
+            "name": new_name,
+            "relationship": new_rel,
+            "notes": new_notes,
+            "thumbnail_b64": row["thumbnail_b64"],
+            "last_emotion": row["last_emotion"],
+            "last_seen_at": row["last_seen_at"],
+            "updated_at": now,
+        }
+
+    def delete_known_face(self, face_id: str) -> bool:
+        conn = _get_connection()
+        try:
+            with conn:
+                self._ensure_known_faces_table(conn)
+                cur = conn.execute("DELETE FROM known_faces WHERE id = ?", (face_id,))
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def get_person_summary(self, person_name: str, msg_limit: int = 6) -> Dict[str, Any]:
+        """Gather enrolled profile, persistent relationship memories, and FTS5 chat mentions for a person."""
+        target = (person_name or "").strip()
+        if not target:
+            return {"name": "", "profile": None, "memories": [], "chat_mentions": []}
+
+        conn = _get_connection()
+        try:
+            self._ensure_known_faces_table(conn)
+            like_pat = f"%{target}%"
+            profile_row = conn.execute(
+                """
+                SELECT id, name, relationship, notes, last_emotion, last_seen_at, updated_at
+                FROM known_faces
+                WHERE LOWER(name) = LOWER(?) OR LOWER(name) LIKE LOWER(?)
+                ORDER BY CASE WHEN LOWER(name) = LOWER(?) THEN 0 ELSE 1 END, updated_at DESC
+                LIMIT 1
+                """,
+                (target, like_pat, target),
+            ).fetchone()
+
+            mem_rows = conn.execute(
+                """
+                SELECT id, category, title, content, updated_at
+                FROM user_memories
+                WHERE LOWER(title) LIKE LOWER(?) OR LOWER(content) LIKE LOWER(?)
+                ORDER BY updated_at DESC
+                LIMIT 6
+                """,
+                (like_pat, like_pat),
+            ).fetchall()
+        finally:
+            conn.close()
+
+        mentions = self.search_keyword(target, limit=msg_limit)
+        return {
+            "name": profile_row["name"] if profile_row else target,
+            "profile": dict(profile_row) if profile_row else None,
+            "memories": [dict(r) for r in mem_rows],
+            "chat_mentions": mentions,
+        }
 
 
 # Global Singleton Instance
