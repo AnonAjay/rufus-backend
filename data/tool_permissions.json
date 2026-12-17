@@ -17,6 +17,8 @@
     "screen_brightness": true,
     "inspect_screen": true,
     "capture_screenshot": true,
+    "identify_person_on_camera": true,
+    "lookup_person_memory": true,
     "spotify_control": true,
     "spotify_get_current_track": true,
     "spotify_library": true,

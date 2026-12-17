@@ -2,6 +2,9 @@
 Timer MCP Tool Implementation for Rufus.
 Operates on the single active timer row in data/productivity.db.
 """
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from app.productivity.store import (
     add_timer_seconds,
     get_timer_analytics,
@@ -71,6 +74,20 @@ def timer_control(
         )
 
     return f"Unsupported timer action '{action}'. Use start, pause, resume, stop, reset, or add_time."
+
+
+def get_current_time(timezone_name: str = "") -> str:
+    """Return the exact current local date, weekday, and clock time (or for a named IANA timezone)."""
+    tz_in = (timezone_name or "").strip()
+    if tz_in:
+        try:
+            now = datetime.now(ZoneInfo(tz_in))
+        except Exception:
+            now = datetime.now().astimezone()
+    else:
+        now = datetime.now().astimezone()
+    tz_label = now.tzname() or "Local"
+    return f"It's {now.strftime('%I:%M %p').lstrip('0')} {tz_label} ({now.strftime('%A, %b %d, %Y')})."
 
 
 def timer_status() -> str:

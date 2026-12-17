@@ -30,6 +30,10 @@ class UpdateSettingsRequest(BaseModel):
     robot_enabled: bool | None = None
     robot_tts_enabled: bool | None = None
     robot_device_id: str | None = Field(default=None, max_length=64)
+    island_tts_muted: bool | None = None
+    island_notifications_enabled: bool | None = None
+    island_music_enabled: bool | None = None
+    island_auto_collapse_seconds: int | None = Field(default=None, ge=0, le=60)
 
 
 class UpdateProviderRequest(BaseModel):
@@ -78,6 +82,10 @@ async def api_update_settings(req: UpdateSettingsRequest):
             robot_enabled=req.robot_enabled,
             robot_tts_enabled=req.robot_tts_enabled,
             robot_device_id=req.robot_device_id,
+            island_tts_muted=req.island_tts_muted,
+            island_notifications_enabled=req.island_notifications_enabled,
+            island_music_enabled=req.island_music_enabled,
+            island_auto_collapse_seconds=req.island_auto_collapse_seconds,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

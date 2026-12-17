@@ -171,3 +171,19 @@ def test_clear_session_label_preserves_running_timer(monkeypatch, tmp_path: Path
     fetched = client.get("/timers/state").json()
     assert fetched["timer"]["label"] == "Focus Session"
 
+
+def test_get_current_time_tool_and_routing():
+    clock_text = timer_tools.get_current_time()
+    assert clock_text.startswith("It's ")
+    assert ("AM" in clock_text or "PM" in clock_text)
+
+    assert classify_intent("what is the current time")["action_type"] == "action"
+    assert classify_intent("what time is it right now")["action_type"] == "action"
+    scoped = {
+        t["name"]
+        for t in agent_graph.scope_tools_for_query("what is the current time", agent_tools.TOOL_DEFINITIONS)
+    }
+    assert scoped == {"get_current_time", "timer_status"}
+    assert "get_current_time" in agent_graph.MUTATION_TOOLS
+
+

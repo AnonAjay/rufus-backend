@@ -13,6 +13,7 @@ from app.agent.stt_client import load_whisper_model
 from app.config import get_settings
 from app.db.session import dispose_engine, initialize_database
 from app.devices.router import router as devices_router
+from app.devices.media_router import router as media_router
 from app.devices.robot_router import router as robot_router
 from app.mcp_servers.client_manager import mcp_manager
 from app.productivity.app_tracker import focus_usage_loop
@@ -98,6 +99,7 @@ def create_app() -> FastAPI:
 
     app.include_router(agent_router)
     app.include_router(devices_router)
+    app.include_router(media_router)
     app.include_router(robot_router)
     app.include_router(reminders_router)
     app.include_router(settings_router)

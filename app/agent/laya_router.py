@@ -166,6 +166,7 @@ ACTION_PATTERNS = [
     # Productivity, Timers & Tasks
     r"\b(?:set|start|pause|resume|stop|cancel|reset|check|add\s+\d+\s+(?:min|mins|minutes|sec|secs|seconds)(?:\s+to)?)\b.*?\b(?:timer|pomodoro|countdown)\b",
     r"\b(?:how\s+much\s+time\s+(?:is\s+)?left|timer\s+status|focus\s+mode|pomodoro)\b",
+    r"\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?time|current\s+time|tell\s+(?:me\s+)?(?:the\s+)?time|what\s+time\s+is\s+it|what(?:'s|\s+is)\s+today(?:'s)?\s+date|what\s+day\s+is\s+(?:it|today)|time\s+kya\s+hua)\b",
     r"\b(?:remind\s+me(?:\s+to)?|add\s+(?:a\s+)?(?:task|reminder|todo)|create\s+(?:a\s+)?(?:task|reminder)|mark\s+.*?\s+(?:done|complete|completed)|complete\s+(?:the\s+)?task|delete\s+(?:the\s+)?(?:task|reminder))\b",
     r"\b(?:show|list|check|what\s+are)\s+(?:my\s+)?(?:tasks?|reminders?|todos?|to-dos?|overdue\s+tasks?)\b",
     r"\b(?:schedule|add|book|create|update|move|reschedule|delete|cancel)\s+(?:a\s+|an\s+|the\s+)?(?:meeting|event|appointment|calendar)\b",
@@ -187,7 +188,7 @@ SPEECH_PATTERNS = [
     r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|howdy)\b",
     r"\b(?:how\s+are\s+you|who\s+are\s+you|what\s+is\s+your\s+name|tell\s+me\s+about\s+yourself)\b",
     r"\b(?:tell\s+me\s+a\s+joke|what\s+do\s+you\s+think\s+about|can\s+we\s+talk)\b",
-    r"^(?:what\s+is|who\s+is|why\s+is|how\s+does|how\s+do|explain|define|tell\s+me\s+what)\s+(?!my\s+screen|on\s+(?:the\s+)?camera|in\s+front\s+of|using\s+(?:the\s+)?laptop)",
+    r"^(?:what\s+is|who\s+is|why\s+is|how\s+does|how\s+do|explain|define|tell\s+me\s+what)\s+(?!my\s+screen|on\s+(?:the\s+)?camera|in\s+front\s+of|using\s+(?:the\s+)?laptop|(?:the\s+)?(?:current\s+)?time|today(?:'s)?\s+date)",
 ]
 
 # Patterns specifically identifying pure conceptual / educational requests

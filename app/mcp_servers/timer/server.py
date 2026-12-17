@@ -8,6 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from app.mcp_servers.timer.tools import (
+    get_current_time as _get_current_time,
     timer_control as _timer_control,
     timer_status as _timer_status,
 )
@@ -47,6 +48,17 @@ def timer_control(
 def timer_status() -> str:
     """Checks remaining time on the active timer and total completed focus sessions."""
     return _timer_status()
+
+
+@mcp.tool()
+def get_current_time(
+    timezone_name: Annotated[
+        str,
+        Field(description="Optional IANA timezone like 'Asia/Kolkata'; leave empty for local system clock."),
+    ] = "",
+) -> str:
+    """Returns the exact current local time, weekday, and date."""
+    return _get_current_time(timezone_name=timezone_name)
 
 
 if __name__ == "__main__":

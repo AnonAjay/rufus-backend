@@ -503,7 +503,19 @@ def scope_tools_for_query(
         if scoped:
             return scoped
 
-    # 4b. Focus & Timers (single active focus timer)
+    # 4b. Focus, Timers & Clock Time/Date
+    if any(
+        k in q
+        for k in [
+            "what time", "current time", "the time", "tell me time",
+            "today's date", "todays date", "what date", "what day is", "time kya",
+        ]
+    ):
+        allowed = {"get_current_time", "timer_status"}
+        scoped = [t for t in active_tools if _get_name(t) in allowed]
+        if scoped:
+            return scoped
+
     if followup_domain == "timer" or any(
         k in q
         for k in [
@@ -691,6 +703,7 @@ MUTATION_TOOLS = {
     "whatsapp_send_message",
     "whatsapp_save_contact",
     "robot_stunt",
+    "get_current_time",
 }
 
 OBSERVATION_TOOLS = {
@@ -1189,6 +1202,9 @@ async def tools_node(state: AgentState) -> AgentState:
         elif tool_name == "timer_control":
             t_act = str(tool_args.get("action", "start")).strip()
             actions.append(f"Timer: {t_act.replace('_', ' ').title()}")
+            mutation_replies.append(tool_result)
+        elif tool_name == "get_current_time":
+            actions.append("Checked current clock time")
             mutation_replies.append(tool_result)
         elif tool_name == "task_manage":
             tk_act = str(tool_args.get("action", "update")).strip()

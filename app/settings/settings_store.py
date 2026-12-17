@@ -189,6 +189,10 @@ def _connect() -> sqlite3.Connection:
             "robot_enabled": "0",
             "robot_tts_enabled": "0",
             "robot_device_id": "rufus-001",
+            "island_tts_muted": "0",
+            "island_notifications_enabled": "1",
+            "island_music_enabled": "1",
+            "island_auto_collapse_seconds": "6",
             "models_seeded": "1",
         }
         for k, v in defaults.items():
@@ -276,6 +280,24 @@ def get_robot_settings() -> dict[str, Any]:
         "robotEnabled": enabled,
         "robotTtsEnabled": tts_enabled,
         "robotDeviceId": device_id,
+    }
+
+
+def get_island_settings() -> dict[str, Any]:
+    with _connect() as conn:
+        tts_muted = _get_meta(conn, "island_tts_muted", "0") == "1"
+        notifs_on = _get_meta(conn, "island_notifications_enabled", "1") == "1"
+        music_on = _get_meta(conn, "island_music_enabled", "1") == "1"
+        raw_sec = _get_meta(conn, "island_auto_collapse_seconds", "6")
+    try:
+        collapse_sec = max(0, min(60, int(raw_sec)))
+    except ValueError:
+        collapse_sec = 6
+    return {
+        "islandTtsMuted": tts_muted,
+        "islandNotificationsEnabled": notifs_on,
+        "islandMusicEnabled": music_on,
+        "islandAutoCollapseSeconds": collapse_sec,
     }
 
 
@@ -384,6 +406,7 @@ def get_settings_snapshot(include_live_ollama: bool = True) -> dict[str, Any]:
     persona_cfg = get_effective_persona_config()
     voice_path = get_default_voice_path()
     robot_cfg = get_robot_settings()
+    island_cfg = get_island_settings()
     catalog = list_all_models(include_live_ollama=include_live_ollama)
     return {
         "defaultProvider": defaults["provider"],
@@ -392,6 +415,7 @@ def get_settings_snapshot(include_live_ollama: bool = True) -> dict[str, Any]:
         "requestTimeoutSeconds": defaults["requestTimeoutSeconds"],
         **persona_cfg,
         **robot_cfg,
+        **island_cfg,
         "defaultVoicePath": voice_path,
         "whisperModelSize": cfg.whisper_model_size,
         "voices": list_available_voices(),
@@ -411,6 +435,10 @@ def update_general_settings(
     robot_enabled: bool | None = None,
     robot_tts_enabled: bool | None = None,
     robot_device_id: str | None = None,
+    island_tts_muted: bool | None = None,
+    island_notifications_enabled: bool | None = None,
+    island_music_enabled: bool | None = None,
+    island_auto_collapse_seconds: int | None = None,
 ) -> dict[str, Any]:
     with _connect() as conn:
         if default_provider is not None:
@@ -462,6 +490,27 @@ def update_general_settings(
             conn.execute(
                 "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('robot_device_id', ?)",
                 (clean_dev,),
+            )
+        if island_tts_muted is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('island_tts_muted', ?)",
+                ("1" if island_tts_muted else "0",),
+            )
+        if island_notifications_enabled is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('island_notifications_enabled', ?)",
+                ("1" if island_notifications_enabled else "0",),
+            )
+        if island_music_enabled is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('island_music_enabled', ?)",
+                ("1" if island_music_enabled else "0",),
+            )
+        if island_auto_collapse_seconds is not None:
+            secs = max(0, min(60, int(island_auto_collapse_seconds)))
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('island_auto_collapse_seconds', ?)",
+                (str(secs),),
             )
     return get_settings_snapshot(include_live_ollama=False)
 
