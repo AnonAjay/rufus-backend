@@ -29,6 +29,7 @@
     "task_list": true,
     "calendar_manage": true,
     "calendar_list": true,
+    "get_weather": true,
     "whatsapp_send_message": true,
     "whatsapp_get_last_interaction": true,
     "whatsapp_search_contacts": true,
