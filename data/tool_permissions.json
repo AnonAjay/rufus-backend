@@ -24,6 +24,7 @@
     "spotify_library": true,
     "timer_control": true,
     "timer_status": true,
+    "get_current_time": true,
     "task_manage": true,
     "task_list": true,
     "calendar_manage": true,
