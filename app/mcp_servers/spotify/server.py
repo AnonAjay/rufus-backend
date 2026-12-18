@@ -48,15 +48,22 @@ def spotify_library(
             "liked_songs",
             "recently_played",
             "top_tracks",
+            "split_by_artist",
+            "create_artist_playlist",
         ],
         Field(description="Library or playlist action to perform on the connected Spotify account."),
     ],
     query: Annotated[
         str,
-        Field(description="Playlist name (required for play_playlist or add_current_to_playlist)."),
+        Field(
+            description=(
+                "Playlist name for play_playlist/add_current_to_playlist, OR singer/artist name "
+                "(e.g. 'Arijit Singh' or 'Arijit Singh -> Chill Arijit' or 'auto') for split_by_artist/create_artist_playlist."
+            )
+        ),
     ] = "",
 ) -> str:
-    """Lists/plays Spotify playlists, likes the current song, adds it to a playlist, or reads liked/recent/top tracks."""
+    """Lists/plays Spotify playlists, likes the current song, groups/splits saved music by singer into playlists, or reads liked/recent/top tracks."""
     return _spotify_library(action=action, query=query)
 
 

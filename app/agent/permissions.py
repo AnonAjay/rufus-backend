@@ -26,6 +26,7 @@ INTEGRATION_TOOL_MAP: dict[str, list[str]] = {
     "timers": ["timer_control", "timer_status", "get_current_time"],
     "tasks": ["task_manage", "task_list"],
     "calendar": ["calendar_manage", "calendar_list"],
+    "weather": ["get_weather"],
     "stunts": ["robot_stunt"],
     "memory": ["save_user_memory", "lookup_person_memory"],
     "workstation": ["lock_workstation", "system_power"],
@@ -57,6 +58,7 @@ ACTION_TOOL_MAP: dict[str, str | list[str]] = {
     "system.power": "system_power",
     "system.vision": ["inspect_screen", "identify_person_on_camera"],
     "research.web": "web_search",
+    "weather.read": "get_weather",
     "robot.stunt": "robot_stunt",
 }
 
@@ -90,6 +92,7 @@ DEFAULT_PERMISSIONS: dict[str, Any] = {
         "task_list": True,
         "calendar_manage": True,
         "calendar_list": True,
+        "get_weather": True,
         "whatsapp_send_message": True,
         "whatsapp_get_last_interaction": True,
         "whatsapp_search_contacts": True,

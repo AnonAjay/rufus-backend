@@ -49,6 +49,7 @@
     "skill-timer": true,
     "skill-tasks": true,
     "skill-calendar": true,
-    "skill-workstation": true
+    "skill-workstation": true,
+    "skill-weather": true
   }
 }

@@ -3,6 +3,7 @@ Timer MCP Tool Implementation for Rufus.
 Operates on the single active timer row in data/productivity.db.
 """
 from datetime import datetime
+import os
 from zoneinfo import ZoneInfo
 
 from app.productivity.store import (
@@ -73,7 +74,14 @@ def timer_control(
             f"({_format_hms(updated['remaining_seconds'])} remaining)."
         )
 
-    return f"Unsupported timer action '{action}'. Use start, pause, resume, stop, reset, or add_time."
+    if act in {"open_windows_clock", "windows_clock", "clock_app"}:
+        try:
+            os.startfile("ms-clock:")
+            return "Opened the Windows Clock app."
+        except Exception as exc:
+            return f"Could not launch Windows Clock: {exc}"
+
+    return f"Unsupported timer action '{action}'. Use start, pause, resume, stop, reset, add_time, or open_windows_clock."
 
 
 def get_current_time(timezone_name: str = "") -> str:

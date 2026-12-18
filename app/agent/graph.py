@@ -495,7 +495,8 @@ def scope_tools_for_query(
             "spotify", "song", "track", "music", "play", "pause", "resume",
             "skip", "next song", "next track", "previous song", "previous track",
             "what song", "currently playing", "gaana", "playlist", "liked song",
-            "like this", "top track", "recently played",
+            "like this", "top track", "recently played", "by singer", "by artist",
+            "split", "group songs", "artist playlist",
         ]
     ):
         allowed = {"spotify_control", "spotify_get_current_track", "spotify_library"}
@@ -594,8 +595,21 @@ def scope_tools_for_query(
     except Exception:
         pass
 
+    # 5a. Live Weather (dedicated Weather MCP ahead of generic web search)
+    if any(
+        k in q
+        for k in [
+            "weather", "forecast", "temperature", "humidity", "rain today",
+            "will it rain", "climate", "mausam",
+        ]
+    ):
+        allowed = {"get_weather", "web_search"}
+        scoped = [t for t in active_tools if _get_name(t) in allowed]
+        if scoped:
+            return scoped
+
     # 5. Live observation & Vision AI (search & screen inspection)
-    if any(k in q for k in ["search", "weather", "forecast", "news", "price", "stock", "look up", "screen", "display", "monitor", "screenshot", "terminal", "dekho"]):
+    if any(k in q for k in ["search", "news", "price", "stock", "look up", "screen", "display", "monitor", "screenshot", "terminal", "dekho"]):
         allowed = {"web_search", "inspect_screen", "capture_screenshot"}
         scoped = [t for t in active_tools if _get_name(t) in allowed]
         if scoped:
@@ -715,6 +729,7 @@ OBSERVATION_TOOLS = {
     "timer_status",
     "task_list",
     "calendar_list",
+    "get_weather",
     "whatsapp_get_last_interaction",
     "whatsapp_search_contacts",
     "whatsapp_list_messages",
@@ -1286,6 +1301,9 @@ async def tools_node(state: AgentState) -> AgentState:
                 actions.append("Checked tasks & reminders")
             elif tool_name == "calendar_list":
                 actions.append("Checked calendar schedule")
+            elif tool_name == "get_weather":
+                loc = str(tool_args.get("location") or "").strip()
+                actions.append(f"Checked weather for {loc}" if loc else "Checked local weather")
             elif tool_name == "whatsapp_get_last_interaction":
                 contact = str(tool_args.get("contact", "contact")).strip()
                 actions.append(f"Read {contact.title()}'s reply on WhatsApp")

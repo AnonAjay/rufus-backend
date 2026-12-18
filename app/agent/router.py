@@ -76,10 +76,11 @@ async def chat(request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=503, detail=detail) from exc
 
     from app.agent.graph import sanitize_reply
-    from app.devices.robot_router import dispatch_robot_tts_if_enabled
+    from app.devices.robot_router import dispatch_robot_tts_if_enabled, resolve_tts_routing_target
 
     cleaned_reply = sanitize_reply(result.get("reply", "")) or "I've handled that for you."
-    asyncio.create_task(dispatch_robot_tts_if_enabled(cleaned_reply))
+    if resolve_tts_routing_target() == "robot":
+        asyncio.create_task(dispatch_robot_tts_if_enabled(cleaned_reply))
 
     return ChatResponse(
         reply=cleaned_reply,
@@ -137,19 +138,28 @@ async def voice(
         reply_text = CLARIFICATION_REPLY
         model_used = settings.ollama_model
 
+    from app.devices.robot_router import dispatch_robot_tts_if_enabled, resolve_tts_routing_target
+    from app.settings.settings_store import get_desktop_tts_muted, get_island_settings
+
+    tts_target = resolve_tts_routing_target()
+    is_laptop_muted = (
+        bool(get_island_settings().get("islandTtsMuted"))
+        if client_mode == "island"
+        else get_desktop_tts_muted()
+    )
+
     audio_base64 = ""
     audio_mime_type = ""
-    try:
-        with use_tts_session(session_id):
-            speech_bytes = await synthesize_speech(reply_text)
-        audio_base64 = base64.b64encode(speech_bytes).decode("ascii")
-        audio_mime_type = get_tts_audio_mime_type()
-    except Exception as exc:
-        logger.warning("TTS failed for voice request: %s", exc)
-
-    from app.devices.robot_router import dispatch_robot_tts_if_enabled
-
-    asyncio.create_task(dispatch_robot_tts_if_enabled(reply_text))
+    if tts_target == "robot":
+        asyncio.create_task(dispatch_robot_tts_if_enabled(reply_text))
+    elif tts_target == "laptop" and not is_laptop_muted:
+        try:
+            with use_tts_session(session_id):
+                speech_bytes = await synthesize_speech(reply_text)
+            audio_base64 = base64.b64encode(speech_bytes).decode("ascii")
+            audio_mime_type = get_tts_audio_mime_type()
+        except Exception as exc:
+            logger.warning("TTS failed for voice request: %s", exc)
 
     return VoiceResponse(
         transcript=transcript,

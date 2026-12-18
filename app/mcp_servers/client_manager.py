@@ -79,6 +79,14 @@ DEFAULT_MCP_SERVERS: list[McpServerConfig] = [
         namespace_prefix=False,
         call_timeout_seconds=15.0,
     ),
+    McpServerConfig(
+        name="weather",
+        module="app.mcp_servers.weather.server",
+        cwd=BACKEND_DIR,
+        enabled=True,
+        namespace_prefix=False,
+        call_timeout_seconds=15.0,
+    ),
 ]
 
 

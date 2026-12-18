@@ -392,8 +392,202 @@ def _format_track_list(
     return f"{header}\n" + "\n".join(lines)
 
 
+def _extract_track_records(items: list[dict[str, Any]], unwrap_track: bool = True) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    seen_uris: set[str] = set()
+    for entry in items:
+        tr = (entry.get("track") or {}) if unwrap_track else entry
+        if not isinstance(tr, dict):
+            continue
+        uri = str(tr.get("uri") or "")
+        if not uri or uri in seen_uris:
+            continue
+        artists = [str(a.get("name") or "").strip() for a in (tr.get("artists") or []) if a.get("name")]
+        if not artists:
+            artists = ["Unknown Artist"]
+        seen_uris.add(uri)
+        records.append(
+            {
+                "uri": uri,
+                "name": str(tr.get("name") or "Unknown Track"),
+                "primary_artist": artists[0],
+                "artists": artists,
+            }
+        )
+    return records
+
+
+def _fetch_user_tracks_pool(token: str, source_hint: str = "") -> tuple[list[dict[str, Any]], str]:
+    """Fetch user's saved/top/playlist tracks cleanly for singer-based grouping."""
+    src = (source_hint or "").strip()
+    low = src.lower()
+
+    if low.startswith("playlist:"):
+        pl_name = src.split(":", 1)[1].strip()
+        pl = _find_playlist(pl_name, token)
+        if pl and pl.get("id"):
+            st, data = _spotify_api_request("GET", f"/playlists/{pl['id']}/tracks?limit=50", token)
+            if st == 200 and data:
+                return _extract_track_records(data.get("items") or [], unwrap_track=True), f"playlist '{pl['name']}'"
+
+    collected: list[dict[str, Any]] = []
+    seen_uris: set[str] = set()
+    for offset in (0, 50):
+        st, data = _spotify_api_request("GET", f"/me/tracks?limit=50&offset={offset}", token)
+        if st != 200 or not data:
+            break
+        batch = _extract_track_records(data.get("items") or [], unwrap_track=True)
+        for rec in batch:
+            if rec["uri"] not in seen_uris:
+                seen_uris.add(rec["uri"])
+                collected.append(rec)
+        if len(data.get("items") or []) < 50:
+            break
+
+    if len(collected) < 10:
+        st_top, top_data = _spotify_api_request("GET", "/me/top/tracks?limit=50&time_range=medium_term", token)
+        if st_top == 200 and top_data:
+            for rec in _extract_track_records(top_data.get("items") or [], unwrap_track=False):
+                if rec["uri"] not in seen_uris:
+                    seen_uris.add(rec["uri"])
+                    collected.append(rec)
+
+    return collected, "Liked Songs & Top Tracks"
+
+
+def _group_tracks_by_artist(records: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    display_names: dict[str, str] = {}
+    for rec in records:
+        artist = rec["primary_artist"]
+        key = _norm_music_text(artist) or "unknown"
+        display_names.setdefault(key, artist)
+        groups.setdefault(key, []).append(rec)
+    sorted_keys = sorted(groups.keys(), key=lambda k: (-len(groups[k]), display_names[k].lower()))
+    return [(display_names[k], groups[k]) for k in sorted_keys]
+
+
+def _get_or_create_playlist(playlist_name: str, token: str, description: str) -> dict[str, str] | None:
+    existing = _find_playlist(playlist_name, token)
+    if existing and existing.get("id") and _norm_music_text(existing["name"]) == _norm_music_text(playlist_name):
+        return existing
+
+    me_st, me_data = _spotify_api_request("GET", "/me", token)
+    if me_st != 200 or not me_data or not me_data.get("id"):
+        return None
+    user_id = urllib.parse.quote(str(me_data["id"]))
+    cr_st, cr_data = _spotify_api_request(
+        "POST",
+        f"/users/{user_id}/playlists",
+        token,
+        json_body={"name": playlist_name[:100], "public": False, "description": description[:250]},
+    )
+    if cr_st in (200, 201) and cr_data and cr_data.get("id"):
+        return {
+            "id": str(cr_data["id"]),
+            "uri": str(cr_data.get("uri") or ""),
+            "name": str(cr_data.get("name") or playlist_name),
+        }
+    return None
+
+
+def _add_unique_tracks_to_playlist(playlist_id: str, uris: list[str], token: str) -> int:
+    if not uris:
+        return 0
+    existing_uris: set[str] = set()
+    st_ex, ex_data = _spotify_api_request("GET", f"/playlists/{playlist_id}/tracks?limit=100&fields=items(track(uri))", token)
+    if st_ex == 200 and ex_data:
+        for item in ex_data.get("items") or []:
+            tr = item.get("track") or {}
+            if tr.get("uri"):
+                existing_uris.add(str(tr["uri"]))
+    to_add = [u for u in uris if u not in existing_uris]
+    added = 0
+    for i in range(0, len(to_add), 50):
+        chunk = to_add[i : i + 50]
+        add_st, _ = _spotify_api_request("POST", f"/playlists/{playlist_id}/tracks", token, json_body={"uris": chunk})
+        if add_st in (200, 201):
+            added += len(chunk)
+    return added
+
+
+def _split_music_by_singer(query: str, token: str, auto_create: bool = False) -> str:
+    raw = (query or "").strip()
+    source_hint = ""
+    artist_target = ""
+    custom_playlist_name = ""
+
+    if "->" in raw:
+        left, right = raw.split("->", 1)
+        raw = left.strip()
+        custom_playlist_name = right.strip()
+    if "|" in raw:
+        left, right = raw.split("|", 1)
+        source_hint = left.strip()
+        artist_target = right.strip()
+    elif raw.lower().startswith("playlist:"):
+        source_hint = raw
+    elif raw.lower() not in {"", "all", "auto", "top", "liked", "liked_songs", "singers", "artists"}:
+        artist_target = raw
+
+    records, src_label = _fetch_user_tracks_pool(token, source_hint=source_hint)
+    if not records:
+        return f"No saved Spotify tracks found in {src_label} to split by singer."
+
+    grouped = _group_tracks_by_artist(records)
+
+    # Preview / summary mode when no specific artist is requested and not auto-creating playlists
+    if not artist_target and not auto_create and raw.lower() not in {"auto", "top"}:
+        lines = [f"Singer breakdown across {len(records)} tracks ({src_label}):"]
+        for artist_name, tracks in grouped[:10]:
+            titles = ", ".join(t["name"] for t in tracks[:3])
+            suffix = f" (+{len(tracks) - 3} more)" if len(tracks) > 3 else ""
+            lines.append(f"- {artist_name} ({len(tracks)}): {titles}{suffix}")
+        lines.append("Say a singer's name (or 'auto split top singers') to build Spotify playlists for them.")
+        return "\n".join(lines)
+
+    # Auto-create playlists for top 3 singers with >= 2 tracks (or top 2 overall)
+    if not artist_target:
+        chosen = [(a, ts) for a, ts in grouped if len(ts) >= 2][:3] or grouped[:2]
+        summaries = []
+        for artist_name, tracks in chosen:
+            pl_name = f"{artist_name} Mix"
+            pl = _get_or_create_playlist(pl_name, token, f"Auto-grouped {artist_name} tracks by Rufus.")
+            if not pl:
+                continue
+            added = _add_unique_tracks_to_playlist(pl["id"], [t["uri"] for t in tracks], token)
+            summaries.append(f"'{pl['name']}' (+{added}/{len(tracks)} songs)")
+        if not summaries:
+            return "Could not create singer playlists on Spotify right now (check OAuth playlist-modify permissions)."
+        return "Split your library by singer on Spotify: " + ", ".join(summaries) + "."
+
+    # Specific singer filter (in-context + fuzzy match across all artists on the track)
+    norm_target = _norm_music_text(artist_target)
+    matched = [
+        rec
+        for rec in records
+        if any(
+            norm_target in _norm_music_text(a)
+            or SequenceMatcher(None, norm_target, _norm_music_text(a)).ratio() >= 0.82
+            for a in rec["artists"]
+        )
+    ]
+    if not matched:
+        top_names = ", ".join(a for a, _ in grouped[:6])
+        return f"No tracks by '{artist_target}' found in {src_label}. Top singers present: {top_names}."
+
+    canonical_artist = matched[0]["primary_artist"]
+    pl_name = custom_playlist_name or f"{canonical_artist} Mix"
+    pl = _get_or_create_playlist(pl_name, token, f"Tracks by {canonical_artist}, grouped by Rufus.")
+    if not pl:
+        return f"Found {len(matched)} tracks by {canonical_artist}, but could not create playlist '{pl_name}' on Spotify."
+
+    added = _add_unique_tracks_to_playlist(pl["id"], [t["uri"] for t in matched], token)
+    return f"Added {added} '{canonical_artist}' track(s) ({len(matched)} matched) to Spotify playlist '{pl['name']}'."
+
+
 def spotify_library(action: str, query: str = "") -> str:
-    """Access or update Spotify playlists, Liked Songs, recently played tracks, and top tracks."""
+    """Access or update Spotify playlists, Liked Songs, recently played tracks, top tracks, or artist splits."""
     act = (action or "").strip().lower()
     q = (query or "").strip()
 
@@ -402,6 +596,9 @@ def spotify_library(action: str, query: str = "") -> str:
         return (
             "Spotify account is not connected yet. Connect your Spotify account in Apps & Skills -> Spotify first."
         )
+
+    if act in {"split_by_artist", "create_artist_playlist"}:
+        return _split_music_by_singer(q, token, auto_create=(act == "create_artist_playlist"))
 
     if act == "list_playlists":
         status, data = _spotify_api_request("GET", "/me/playlists?limit=15", token)

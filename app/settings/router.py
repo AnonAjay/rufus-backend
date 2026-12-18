@@ -30,6 +30,8 @@ class UpdateSettingsRequest(BaseModel):
     robot_enabled: bool | None = None
     robot_tts_enabled: bool | None = None
     robot_device_id: str | None = Field(default=None, max_length=64)
+    tts_output_target: str | None = None
+    desktop_tts_muted: bool | None = None
     island_tts_muted: bool | None = None
     island_notifications_enabled: bool | None = None
     island_music_enabled: bool | None = None
@@ -82,6 +84,8 @@ async def api_update_settings(req: UpdateSettingsRequest):
             robot_enabled=req.robot_enabled,
             robot_tts_enabled=req.robot_tts_enabled,
             robot_device_id=req.robot_device_id,
+            tts_output_target=req.tts_output_target,
+            desktop_tts_muted=req.desktop_tts_muted,
             island_tts_muted=req.island_tts_muted,
             island_notifications_enabled=req.island_notifications_enabled,
             island_music_enabled=req.island_music_enabled,

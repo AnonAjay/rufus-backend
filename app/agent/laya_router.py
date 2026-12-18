@@ -152,7 +152,8 @@ ACTION_PATTERNS = [
     r"\b(?:spotify|volume|brightness|sound|audio)\s+(?:up|down|to|\d+|track|song|playlist|music|percent|higher|lower|a\s+bit|thoda|thodi)",
     r"\b(?:turn\s+(?:up|down)|set\s+(?:volume|brightness)|mute\s+(?:sound|system|volume)|silence\s+(?:the\s+)?(?:master\s+)?volume|restore\s+(?:sound|audio|volume))",
     r"\b(?:increase|decrease|lower|raise)\s+(?:the\s+)?(?:volume|sound|audio|brightness)\b",
-    # Live search & Online Information Retrieval (weather, stocks, news, scores)
+    # Live Weather & Search
+    r"\b(?:weather|forecast|temperature|humidity|rainfall|mausam)\b",
     r"\b(?:search\s+(?:the\s+web|online|google|internet)|look\s+up|find\s+online)\b",
     r"\b(?:search\s+(?:online|the\s+web|google)\s+for|look\s+up)\b.*?\b(?:weather|forecast|temperature|stock|price|news|score|rates?|gold|release)\b",
     # Vision & Screen inspection

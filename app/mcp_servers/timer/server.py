@@ -19,8 +19,8 @@ mcp = FastMCP("timer-mcp")
 @mcp.tool()
 def timer_control(
     action: Annotated[
-        Literal["start", "pause", "resume", "stop", "reset", "add_time"],
-        Field(description="Timer command: start, pause, resume, stop, reset, or add_time"),
+        Literal["start", "pause", "resume", "stop", "reset", "add_time", "open_windows_clock"],
+        Field(description="Timer command: start, pause, resume, stop, reset, add_time, or open_windows_clock"),
     ],
     duration_minutes: Annotated[
         int,

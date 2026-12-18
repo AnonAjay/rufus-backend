@@ -25,6 +25,7 @@ DB_PATH = BASE_DIR / "data" / "settings.db"
 
 VALID_PROVIDERS = {"ollama", "gemini", "anthropic", "nebius", "groq", "custom"}
 VALID_PERSONAS = {"auto", "companion", "instructor", "researcher", "coder"}
+VALID_TTS_OUTPUT_TARGETS = {"auto", "robot_only", "laptop_only"}
 
 DEFAULT_PROVIDERS: list[tuple[str, str, str]] = [
     ("ollama", "Ollama (Local)", ""),
@@ -276,11 +277,20 @@ def get_robot_settings() -> dict[str, Any]:
         enabled = _get_meta(conn, "robot_enabled", "0") == "1"
         tts_enabled = _get_meta(conn, "robot_tts_enabled", "0") == "1"
         device_id = _get_meta(conn, "robot_device_id", "rufus-001") or "rufus-001"
+        tts_target = _get_meta(conn, "tts_output_target", "auto") or "auto"
+        if tts_target not in VALID_TTS_OUTPUT_TARGETS:
+            tts_target = "auto"
     return {
         "robotEnabled": enabled,
         "robotTtsEnabled": tts_enabled,
         "robotDeviceId": device_id,
+        "ttsOutputTarget": tts_target,
     }
+
+
+def get_desktop_tts_muted() -> bool:
+    with _connect() as conn:
+        return _get_meta(conn, "desktop_tts_muted", "0") == "1"
 
 
 def get_island_settings() -> dict[str, Any]:
@@ -416,6 +426,7 @@ def get_settings_snapshot(include_live_ollama: bool = True) -> dict[str, Any]:
         **persona_cfg,
         **robot_cfg,
         **island_cfg,
+        "desktopTtsMuted": get_desktop_tts_muted(),
         "defaultVoicePath": voice_path,
         "whisperModelSize": cfg.whisper_model_size,
         "voices": list_available_voices(),
@@ -435,6 +446,8 @@ def update_general_settings(
     robot_enabled: bool | None = None,
     robot_tts_enabled: bool | None = None,
     robot_device_id: str | None = None,
+    tts_output_target: str | None = None,
+    desktop_tts_muted: bool | None = None,
     island_tts_muted: bool | None = None,
     island_notifications_enabled: bool | None = None,
     island_music_enabled: bool | None = None,
@@ -490,6 +503,19 @@ def update_general_settings(
             conn.execute(
                 "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('robot_device_id', ?)",
                 (clean_dev,),
+            )
+        if tts_output_target is not None:
+            clean_target = tts_output_target.strip().lower()
+            if clean_target not in VALID_TTS_OUTPUT_TARGETS:
+                raise ValueError(f"Unsupported tts_output_target: {tts_output_target}")
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('tts_output_target', ?)",
+                (clean_target,),
+            )
+        if desktop_tts_muted is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('desktop_tts_muted', ?)",
+                ("1" if desktop_tts_muted else "0",),
             )
         if island_tts_muted is not None:
             conn.execute(

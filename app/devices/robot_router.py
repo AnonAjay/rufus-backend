@@ -190,13 +190,28 @@ async def speak_on_robot(text: str, host_base_url: str | None = None) -> str:
     return url
 
 
+def resolve_tts_routing_target() -> str:
+    """Resolve exclusive TTS playback destination ('robot', 'laptop', or 'none') to prevent double audio."""
+    cfg = get_robot_settings()
+    route = str(cfg.get("ttsOutputTarget") or "auto").strip().lower()
+    if route == "laptop_only":
+        return "laptop"
+
+    robot_on = bool(cfg.get("robotEnabled"))
+    robot_tts = bool(cfg.get("robotTtsEnabled"))
+    mqtt_ok = mqtt_client.is_mqtt_connected()
+    device_id = cfg.get("robotDeviceId") or "rufus-001"
+    esp_online = bool(mqtt_client.get_robot_runtime_status(device_id).get("online"))
+
+    if route == "robot_only":
+        return "robot" if (robot_on and robot_tts and mqtt_ok) else "none"
+    return "robot" if (robot_on and robot_tts and mqtt_ok and esp_online) else "laptop"
+
+
 async def dispatch_robot_tts_if_enabled(reply_text: str) -> None:
-    """Fire-and-forget robot speaker TTS when both robotEnabled & robotTtsEnabled are active."""
+    """Fire-and-forget robot speaker TTS only when the routing gate selects the ESP32 speaker."""
     try:
-        cfg = get_robot_settings()
-        if not (cfg.get("robotEnabled") and cfg.get("robotTtsEnabled")):
-            return
-        if not mqtt_client.is_mqtt_connected():
+        if resolve_tts_routing_target() != "robot":
             return
         await speak_on_robot(reply_text)
     except Exception as exc:

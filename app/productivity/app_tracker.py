@@ -10,9 +10,11 @@ import logging
 from pathlib import Path
 import time
 
-from app.productivity.notifications_store import notification_hub
+from app.notifications.push import notify_windows_for_alerts
+from app.productivity.notifications_store import get_dnd_enabled, notification_hub
 from app.productivity.planner_store import pop_due_reminders
 from app.productivity.store import _connect as _productivity_connect, get_timer_state, record_app_usage_tick
+from app.productivity.windows_notifications import poll_windows_notifications
 
 logger = logging.getLogger(__name__)
 
@@ -141,13 +143,14 @@ def get_next_wakeup_seconds(max_interval: float = 5.0) -> float:
     return max(0.05, min(max_interval, best))
 
 
-async def focus_usage_loop(interval_seconds: float = 5.0) -> None:
-    """Reconcile timer completion, due reminders, notifications SSE, and foreground app usage."""
+async def focus_usage_loop(interval_seconds: float = 2.5) -> None:
+    """Reconcile timer completion, due reminders, Windows toasts, notifications SSE, and foreground app usage."""
     wake_event = notification_hub.bind_loop(asyncio.get_running_loop())
     last_app_sample_ts = time.time()
     while True:
         try:
             pop_due_reminders()
+            poll_windows_notifications()
             state = get_timer_state()
             now = time.time()
             if state.get("mode") == "running":
@@ -171,6 +174,7 @@ async def focus_usage_loop(interval_seconds: float = 5.0) -> None:
                 from app.devices.robot_router import notify_robot_for_alerts
 
                 notify_robot_for_alerts(new_notifs)
+                notify_windows_for_alerts(new_notifs, dnd_enabled=get_dnd_enabled())
         except asyncio.CancelledError:
             raise
         except Exception as exc:
